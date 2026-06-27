@@ -1,0 +1,13 @@
+[
+  {
+    "context": "Our retriever is a dual-encoder trained with in-batch negatives, following the dense passage retrieval approach [CITATION].",
+    "mode": "local",
+    "top_k": 5
+  },
+  {
+    "citing_title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+    "citing_abstract": "We combine a pretrained seq2seq model with a non-parametric dense retriever over Wikipedia.",
+    "mode": "global",
+    "top_k": 5
+  }
+]

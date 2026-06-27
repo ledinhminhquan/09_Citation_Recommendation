@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "citerec"
+version = "1.0.0"
+description = "Citation Recommendation — a two-stage prefetch→rerank pipeline (dense + BM25 + RRF → cross-encoder) with a fine-tuned context→cited-paper bi-encoder and an agentic FSM"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Le Dinh Minh Quan" }]
+keywords = ["nlp", "citation-recommendation", "information-retrieval", "dense-retrieval",
+            "sentence-transformers", "arxiv", "scilit", "agent"]
+
+# Core deps only — the package, the BM25 + TF-IDF prefetch, the engine, the agent,
+# filtering and metrics all run with just these (no torch). Heavy ML / serving libs
+# are extras, imported lazily, so `pip install -e .` never forces torch and CI runs
+# the test-suite download-free.
+dependencies = [
+    "numpy>=1.23",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "scikit-learn>=1.2",
+]
+
+[project.optional-dependencies]
+ml = [
+    "torch>=2.1", "transformers>=4.40", "sentence-transformers>=3.0",
+    "datasets>=2.18", "accelerate>=0.30", "faiss-cpu>=1.7",
+]
+api = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "gradio>=4.0", "python-multipart>=0.0.9"]
+report = ["reportlab>=4.0", "python-pptx>=0.6.23", "matplotlib>=3.7"]
+dev = ["pytest>=7.4", "ruff>=0.4"]
+all = [
+    "torch>=2.1", "transformers>=4.40", "sentence-transformers>=3.0", "datasets>=2.18",
+    "accelerate>=0.30", "faiss-cpu>=1.7",
+    "fastapi>=0.110", "uvicorn[standard]>=0.29", "gradio>=4.0", "python-multipart>=0.0.9",
+    "reportlab>=4.0", "python-pptx>=0.6.23", "matplotlib>=3.7",
+]
+
+[project.scripts]
+citerec = "citerec.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+citerec = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"

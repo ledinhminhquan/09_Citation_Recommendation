@@ -1,0 +1,8 @@
+{"context": "Our encoder is built entirely on self-attention, following the architecture introduced by [CIT], which dispenses with recurrence.", "cited_id": "transformer2017", "citing_id": "roberta2019"}
+{"context": "We initialize from a deep bidirectional transformer pre-trained with masked language modeling as proposed in [CIT].", "cited_id": "bert2018", "citing_id": "sbert2019"}
+{"context": "For open-domain question answering we adopt a dual-encoder dense retriever in the style of [CIT], which outperforms BM25.", "cited_id": "dpr2020", "citing_id": "rag2020"}
+{"context": "Scientific paper embeddings can be learned from the citation graph as a relatedness signal, as demonstrated by [CIT].", "cited_id": "specter2020", "citing_id": "scincl2022"}
+{"context": "We follow a two-stage prefetch-and-rerank pipeline with a cross-encoder reranker over the top prefetched candidates, similar to [CIT].", "cited_id": "localcite2022", "citing_id": "scilit2023"}
+{"context": "Word representations are pre-trained with a continuous skip-gram model over a large corpus as in [CIT].", "cited_id": "word2vec2013", "citing_id": "glove2014"}
+{"context": "We optimize all parameters using the Adam optimizer described in [CIT].", "cited_id": "adam2014", "citing_id": "bert2018"}
+{"context": "To handle documents of several thousand tokens we use a sparse attention mechanism that scales linearly, as in [CIT].", "cited_id": "longformer2020", "citing_id": "scilit2023"}

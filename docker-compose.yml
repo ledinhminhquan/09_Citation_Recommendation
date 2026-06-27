@@ -1,0 +1,17 @@
+services:
+  citerec:
+    build: .
+    image: citerec:latest
+    ports:
+      - "7860:7860"
+    environment:
+      CITEREC_ARTIFACTS_DIR: /artifacts
+      HF_HOME: /root/.cache/huggingface
+      # CITEREC_LLM_API_KEY: ${ANTHROPIC_API_KEY}   # optional LLM citation-reasoning brain
+    volumes:
+      - ./artifacts:/artifacts
+      - hf_cache:/root/.cache/huggingface
+    command: uvicorn citerec.api.app_combined:app --host 0.0.0.0 --port 7860
+
+volumes:
+  hf_cache:
