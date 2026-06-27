@@ -1,0 +1,618 @@
+% ============================================================
+% Final Project Presentation
+% Project 09: Citation Recommendation System (citerec)
+% Course: CSC15012 - Applications of NLP in Industry
+% Student: Le Dinh Minh Quan - 23127460 - 23CNTThuc
+% Template: Madrid + seahorse, 16:9 (matches Project-16 reference)
+% ============================================================
+
+\documentclass[10pt,aspectratio=169]{beamer}
+
+\mode<presentation>
+{
+  \usetheme{Madrid}
+  \usecolortheme{seahorse}
+  \usefonttheme{default}
+  \setbeamertemplate{navigation symbols}{}
+  \setbeamertemplate{caption}[numbered]
+  \setbeamertemplate{footline}[frame number]
+}
+
+% ---- Packages ----
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{xurl}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, shadows}
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!10},
+  keywordstyle=\color{blue},
+  commentstyle=\color{green!60!black},
+  stringstyle=\color{red!70!black},
+  showstringspaces=false,
+  tabsize=2
+}
+
+% ---- HCMUS LOGO ----
+% Upload logo_hcmus.png to Overleaf to display the logo (top-right of every slide).
+% If the file is missing, no logo is shown (no error).
+\IfFileExists{logo_hcmus.png}{\logo{\includegraphics[height=0.7cm]{logo_hcmus.png}}}{}
+
+% ---- TITLE METADATA ----
+\title[Project 09: Citation Recommendation]{Project 09: Citation Recommendation}
+\subtitle{A SciLit-style Prefetch $\rightarrow$ Rerank System with an Agentic FSM}
+\author[Le Dinh Minh Quan]{Le Dinh Minh Quan \\ \small ID: 23127460 -- Class: 23CNTThuc}
+\institute[HCMUS]{Vietnam National University Ho Chi Minh City \\ University of Science -- Faculty of Information Technology \\ \small Course: CSC15012 -- Applications of NLP in Industry}
+\date{2026}
+
+\begin{document}
+
+% ============================================================
+% SLIDE 1: TITLE
+% ============================================================
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ============================================================
+% SLIDE 2: OUTLINE
+% ============================================================
+\begin{frame}{Outline}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\begin{enumerate}
+  \item Business Problem \& Motivation
+  \item Proposed NLP Solution \& Success Metrics
+  \item System Architecture
+  \item Repository \& Tech Stack
+  \item Data \& Licenses
+  \item Training Workflow (Colab H100 Autopilot)
+  \item Model Selection \& Trade-offs
+  \item Evaluation Results
+\end{enumerate}
+\end{column}
+\begin{column}{0.5\textwidth}
+\begin{enumerate}
+  \setcounter{enumi}{8}
+  \item Agentic AI Component (5 decisions)
+  \item Agent Example Trace
+  \item Deployment
+  \item Ethics, Privacy \& Fairness
+  \item Monitoring \& Continual Learning
+  \item Key Takeaways \& Future Work
+  \item Resources \& Thank You
+\end{enumerate}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 3: BUSINESS PROBLEM & MOTIVATION
+% ============================================================
+\begin{frame}{1. Business Problem \& Motivation}
+\begin{block}{Context}
+Scientific writing depends on accurate, complete citation. Keyword search misses paraphrased / conceptual citations and cannot tell which paper a \emph{claim} should cite.
+\end{block}
+
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Pain points}
+\begin{itemize}
+  \item Paraphrased / conceptual citations missed
+  \item Claim-level matching (not a single forward pass)
+  \item Reference-list completeness checking
+  \item Honest uncertainty (abstain, don't force a wrong top-1)
+\end{itemize}
+\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{Users \& jobs (two modes)}
+\begin{itemize}
+  \item Author: ``suggest the citation for this claim'' -- \textbf{LOCAL}
+  \item Related-work: ``what am I missing?'' -- \textbf{GLOBAL}
+  \item Reviewer: ``is this reference list complete?'' -- GLOBAL
+  \item Discovery: ``more like this'' -- \texttt{/related}
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 4: PROPOSED NLP SOLUTION + SUCCESS METRICS
+% ============================================================
+\begin{frame}{2. Proposed NLP Solution \& Success Metrics}
+\begin{block}{Solution}
+End-to-end \textbf{Citation Recommender} (SciLit/HAtten design): a fine-tuned \textbf{context $\rightarrow$ cited-paper} bi-encoder $+$ BM25 fused by RRF $\rightarrow$ gated cross-encoder rerank, wrapped in an \textbf{agentic FSM} with mode routing, self-cite filtering, and an abstain gate.
+\end{block}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Type} & \textbf{Metric} & \textbf{Target / definition} \\
+\midrule
+Business & Suggestion acceptance rate & top-1 / top-5 click-through \\
+Business & Coverage of recall & \% of true references in top-K \\
+Business & Abstention quality & \% of abstains that were correct \\
+Technical & Recall@K ($=$ Hits@K) & \textbf{headline} (SciLit/HAtten) \\
+Technical & MRR / MAP@K / nDCG@K & ranking quality (second headline / GLOBAL) \\
+Technical & Latency p50/p95 \texttt{total\_ms} & prefetch single-digit ms; gated CE $\sim$70\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Contribution to demonstrate}: fine-tuning on \emph{real citation edges} beats zero-shot bge/SPECTER2/SciNCL, and the reranker lifts it further (SciLit: R@10 $\approx$0.28 $\rightarrow$ $\approx$0.45).
+\end{frame}
+
+% ============================================================
+% SLIDE 5: SYSTEM ARCHITECTURE (TikZ)
+% ============================================================
+\begin{frame}{3. System Architecture (Prefetch $\rightarrow$ Rerank $+$ Agentic FSM)}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.7cm and 1.7cm,
+  box/.style={rectangle, draw=black!60, rounded corners=3pt, thick,
+              text width=2.9cm, minimum height=1.4cm, align=center,
+              inner sep=4pt, font=\scriptsize, drop shadow},
+  client/.style={box, fill=gray!16, text width=2.4cm, minimum height=0.9cm},
+  apibox/.style={box, fill=blue!18},
+  agentbox/.style={box, fill=orange!18},
+  enginebox/.style={box, fill=green!16, text width=4.0cm},
+  databox/.style={box, fill=purple!13},
+  brainbox/.style={box, fill=red!13},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[client] (ui) {\textbf{Gradio UI / CLI / HTTP}\\{\tiny :7860}};
+\node[apibox, right=of ui] (api) {\textbf{FastAPI}\\{\tiny \texttt{/recommend}}\\{\tiny \texttt{/related} \texttt{/healthz}}};
+\node[agentbox, right=of api] (agent) {\textbf{CiteAgent FSM}\\{\tiny S0..S7}\\{\tiny D1--D5 ($+$D6)}};
+\node[brainbox, right=of agent] (brain) {\textbf{Brain}\\{\tiny \texttt{claude-opus-4-8}}\\{\tiny OFF by default}};
+\node[enginebox, below=of agent] (engine) {\textbf{search/engine.py}\\{\tiny FAISS (HOT) $\parallel$ BM25 (gated)}\\{\tiny $\rightarrow$ RRF $k{=}60$ $\rightarrow$ gated CE}};
+\node[databox, below=of api] (index) {\textbf{Index $+$ corpus}\\{\tiny \texttt{arxiv2021.v3-bge-small}}};
+
+\draw[arrow] (ui) -- (api);
+\draw[arrow] (api) -- (agent);
+\draw[arrow] (agent) -- node[above, font=\tiny]{opt-in} (brain);
+\draw[arrow] (agent) -- (engine);
+\draw[arrow] (engine) -- (index);
+\end{tikzpicture}%
+}
+
+\vspace{0.2cm}
+\scriptsize \textbf{Separation of concerns}: FAISS prefetch is the always-on hot path; BM25 $+$ cross-encoder gated; LLM brain opt-in. Heavy deps lazy-imported $\Rightarrow$ runs on pure numpy/pandas/sklearn (\texttt{degraded\_mode}).
+\end{frame}
+
+% ============================================================
+% SLIDE 6: REPOSITORY & TECH STACK
+% ============================================================
+\begin{frame}[fragile]{4. Repository Structure \& Tech Stack}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\textbf{GitHub repo} (public, MIT) \\
+\scriptsize \url{https://github.com/ledinhminhquan/09_Citation_Recommendation}
+
+\vspace{0.15cm}
+\begin{lstlisting}[basicstyle=\ttfamily\tiny]
+src/citerec/
+|-- config.py cli.py logging_utils.py
+|-- data/      samples.py (seed corpus + graph)
+|              corpus.py citation_pairs.py(NEW)
+|-- models/    bm25 retriever vector_store
+|              reranker model_registry
+|-- search/    hybrid.py(RRF) engine.py expand.py
+|-- training/  train_retriever train_reranker
+|              evaluate tune metrics(+MAP@k)
+|-- agent/     state policy(D1-D5) tools
+|              llm_orchestrator citation_agent(NEW)
+|-- api/       schemas dependencies main ui
+|-- analysis/ autoreport/ monitoring/ grading/
+configs/ data/ tests/ docs/ notebooks/ app/ deploy/
+Dockerfile docker-compose.yml pyproject.toml
+\end{lstlisting}
+\end{column}
+\begin{column}{0.45\textwidth}
+\textbf{Tech stack} (ids HF-verified)
+\begin{itemize}\small
+  \item Python, Git $+$ GitHub
+  \item PyTorch, \texttt{sentence-transformers} v3+
+  \item \textbf{bge-small} (384-d, MIT) default; SciNCL / SPECTER2 (768-d)
+  \item Reranker \texttt{ms-marco-MiniLM-L6-v2} (Apache)
+  \item FAISS (IVF/HNSW) $+$ \texttt{rank\_bm25}, RRF $k{=}60$
+  \item FastAPI $+$ Uvicorn, Gradio
+  \item Docker $+$ Compose $+$ HF Space (Docker SDK)
+  \item NVIDIA H100 (auto-adapts A100/L4/T4)
+  \item \texttt{claude-opus-4-8} brain (opt-in)
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 7: DATA & LICENSES
+% ============================================================
+\begin{frame}{5. Data \& Licenses}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\textbf{Corpus vs.\ supervision} (load-bearing split)
+\begin{table}[h]
+\centering\scriptsize
+\begin{tabular}{lll}
+\toprule
+\textbf{Dataset} & \textbf{Role} & \textbf{License} \\
+\midrule
+arxiv-abstracts-2021 & corpus (\textbf{no edges}) & \textbf{CC0-1.0} \\
+scirepeval cite\_pred. & GLOBAL train & ODC-BY \textbf{(research)} \\
+unarXive\_citrec & LOCAL train$+$eval & CC-BY-SA-4.0 \\
+BeIR/scidocos($+$qrels) & GLOBAL eval & CC-BY-SA-4.0 \\
+mteb/scidocs-rerank & rerank eval & CC-BY-SA \\
+seed corpus (46 papers) & offline floor & in-repo \\
+\bottomrule
+\end{tabular}
+\end{table}
+\scriptsize\textbf{Flags}: \texttt{scirepeval}=ODC-BY $\Rightarrow$ research-only redistribution; \texttt{citeworth}=CC-BY-NC $\Rightarrow$ non-commercial. Shippable path is \emph{fully permissive}: CC0 corpus $+$ MIT/Apache models.
+\end{column}
+\begin{column}{0.45\textwidth}
+\textbf{Trained core}: \textbf{context $\rightarrow$ cited-paper} bi-encoder; the citation edge \emph{is} the gold label.
+\begin{itemize}\scriptsize
+  \item Marker masked to \texttt{[CIT]} (no cheating; HAtten 200 chars)
+  \item One encoder, two modes (different anchor pooling)
+  \item Split \textbf{by citing-paper, not by edge} (no leakage); time split preferred
+  \item Out-of-snapshot gold = \emph{coverage loss}, not model error
+\end{itemize}
+
+\textbf{Synthetic spine}: a 46-paper seed corpus with a real citation graph powers the dependency-free offline demo/tests/eval (TF-IDF $+$ sklearn cosine).
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 8: TRAINING WORKFLOW
+% ============================================================
+\begin{frame}{6. Training Workflow -- Colab H100 Autopilot}
+\centering
+\begin{tikzpicture}[
+  node distance=0.16cm,
+  step/.style={rectangle, draw=black!60, rounded corners=2pt, thick,
+              minimum width=11.6cm, minimum height=0.52cm, align=center, font=\scriptsize},
+  setup/.style={step, fill=gray!15},
+  train/.style={step, fill=orange!15},
+  eval/.style={step, fill=blue!15},
+  deploy/.style={step, fill=green!15},
+  arrow/.style={-{Stealth[length=1.8mm]}, thick}
+]
+\node[setup] (s1) {\textbf{1. Setup $+$ GPU profile}: mount Drive, install Colab-safe deps, \texttt{torch.cuda.get\_device\_name()}};
+\node[setup, below=of s1] (s2) {\textbf{2. Auto-adapt}: \texttt{bf16+tf32} (Ampere+) / \texttt{fp16} (T4); batch from GPU table; CachedMNRL if VRAM $<$ 24GB};
+\node[train, below=of s2] (s3) {\textbf{3. Citation pairs}: scirepeval (GLOBAL) $+$ unarXive (LOCAL) $+$ synthetic weak; split by citing-paper};
+\node[train, below=of s3] (s4) {\textbf{4. Fine-tune bi-encoder} (MNRL, scale 20, NO\_DUPLICATES) $+$ iterative hard-neg refresh (false-neg scrub)};
+\node[train, below=of s4] (s5) {\textbf{5. (Optional) reranker}: ms-marco-MiniLM-L6-v2, BCE, top-100 minus gold, 1 epoch};
+\node[eval, below=of s5] (s6) {\textbf{6. Build indices}: FAISS dense (dim-guarded) $+$ BM25; pin \texttt{index\_version}};
+\node[eval, below=of s6] (s7) {\textbf{7. Evaluate ladder}: BM25 $\rightarrow$ zero-shot $\rightarrow$ RRF $\rightarrow$ fine-tuned $\rightarrow$ $+$rerank (Recall@K/MRR/MAP/nDCG)};
+\node[deploy, below=of s7] (s8) {\textbf{8. Agent traces $+$ latency $\rightarrow$ 9. report PDF $+$ slides $+$ grading checklist} (resume-safe, smart-skip)};
+\foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5,s5/s6,s6/s7,s7/s8}
+  \draw[arrow] (\a) -- (\b);
+\end{tikzpicture}
+
+\vspace{0.12cm}
+\scriptsize \textbf{One-button Run-All}, GPU-adaptive (H100 $\sim$10--15\,min on the 676K cite\_prediction set with bge-small). Select on \texttt{eval\_citerec-val\_cosine\_ndcg@10}, \textbf{never \texttt{eval\_loss}} (MNRL loss drops while retrieval plateaus).
+\end{frame}
+
+% ============================================================
+% SLIDE 9: MODEL SELECTION & TRADE-OFFS
+% ============================================================
+\begin{frame}{7. Model Selection \& Trade-offs}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\textbf{Why two-stage Prefetch $\rightarrow$ Rerank}
+\begin{itemize}\scriptsize
+  \item Cross-encoder only $\rightarrow$ \textbf{rejected} (2M pairs/query infeasible)
+  \item Bi-encoder only $\rightarrow$ fast tier, but top-10 precision capped
+  \item \textbf{Two-stage (chosen)}: cheap recall $\sim$2M$\rightarrow$200, precise CE reorders the small pool (SciLit)
+\end{itemize}
+\textbf{Why a \emph{gated} reranker (D4)}
+\begin{itemize}\scriptsize
+  \item CE is the dominant cost ($\sim$70\,ms / 200 pairs)
+  \item Fire only when \texttt{margin}$<$0.05 or \texttt{pool}$>$100
+  \item Most of the accuracy at a fraction of the average latency
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Trainable core}: context$\rightarrow$cited bi-encoder, MNRL
+\begin{itemize}\scriptsize
+  \item batch size \emph{is} the negative count (key knob); \texttt{grad\_accum} doesn't add negatives $\rightarrow$ use CachedMNRL
+  \item 1--2 epochs (bi-enc), 1 (reranker); positive truncation $\sim$250 words
+\end{itemize}
+\textbf{Load-critical}: FAISS dim $=$ encoder dim
+\begin{itemize}\scriptsize
+  \item 384-d (bge-small) vs 768-d (SciNCL/SPECTER2) cannot share an index
+  \item \texttt{/healthz} refuses to serve on mismatch
+\end{itemize}
+\scriptsize Two stages only -- no learned fusion / ColBERT / GNN; one encoder for both modes; numpy/sklearn fallback.
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 10: EVALUATION RESULTS
+% ============================================================
+\begin{frame}{8. Evaluation Results}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Verified offline floor} (TF-IDF on 46-paper seed corpus; \texttt{evaluate\_ir})
+\begin{table}[h]
+\centering\scriptsize
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{LOCAL (8q)} & \textbf{GLOBAL (37q)} \\
+\midrule
+Recall@5  & \textbf{1.00} & -- \\
+Recall@10 & \textbf{1.00} & 0.45 \\
+Recall@20 & -- & 0.66 \\
+Recall@50 & -- & \textbf{0.95} \\
+MRR@10    & \textbf{0.92} & 0.26 \\
+MAP@10    & 0.92 & 0.17 \\
+nDCG@10   & 0.94 & 0.28 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\scriptsize A \textbf{floor, not a result}: 46 papers, three orders of magnitude smaller than 2M. LOCAL ``perfect'' = tiny set; GLOBAL is the honest signal (the gap the trained model closes). Full H100 tables fill the ladder.
+\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{GLOBAL offline floor (TF-IDF) vs.\ K}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=5.6cm, height=4.4cm,
+  ymin=0, ymax=1.05,
+  symbolic x coords={R@10, R@20, R@50},
+  xtick=data,
+  ylabel={Recall},
+  bar width=10pt,
+  nodes near coords, every node near coord/.append style={font=\tiny},
+  enlarge x limits=0.35,
+  ytick={0,0.2,0.4,0.6,0.8,1.0}
+]
+\addplot[fill=green!55] coordinates {(R@10,0.45) (R@20,0.66) (R@50,0.95)};
+\end{axis}
+\end{tikzpicture}
+
+\vspace{0.05cm}
+\scriptsize \textbf{Reference targets} (HAtten/SciLit, other corpora -- sanity only): ACL-200 MRR 0.531 / R@10 0.779; RefSeer 0.380 / 0.623; arXiv 0.278 / 0.475. SciLit lift to reproduce: R@10 $\approx$0.28$\rightarrow$$\approx$0.45 after rerank.
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 11: AGENTIC AI COMPONENT
+% ============================================================
+\begin{frame}{9. Agentic AI Component (5-Decision FSM)}
+\centering
+\begin{tikzpicture}[
+  node distance=0.16cm,
+  step/.style={rectangle, draw=black!60, rounded corners=2pt, thick,
+              text width=11.4cm, minimum height=0.52cm, align=center, font=\scriptsize, inner sep=3pt},
+  parse/.style={step, fill=gray!15},
+  mode/.style={step, fill=blue!15},
+  fetch/.style={step, fill=purple!12},
+  filt/.style={step, fill=orange!15},
+  gate/.style={step, fill=red!12},
+  abst/.style={step, fill=yellow!22},
+  pres/.style={step, fill=green!15},
+  arrow/.style={-{Stealth[length=1.8mm]}, thick}
+]
+\node[parse] (s0) {\textbf{S0 PARSE\_CONTEXT}: mask marker $\rightarrow$ \texttt{[CIT]}; trim $\sim$200 chars; emit \texttt{Query\{...\}}};
+\node[mode, below=of s0] (s1) {\textbf{S1 DETECT\_MODE} \ \textbf{(D1)}: short context $\rightarrow$ LOCAL; title/abstract only $\rightarrow$ GLOBAL; both $\rightarrow$ MIXED};
+\node[fetch, below=of s1] (s2) {\textbf{S2 PREFETCH}: dense (FAISS) $\parallel$ BM25 $\rightarrow$ \textbf{RRF} ($k{=}60$) $\rightarrow$ top-N, \texttt{meta\{overlap\_frac\}}};
+\node[filt, below=of s2] (s3) {\textbf{S3 FILTER\_KNOWN} \ \textbf{(D2)}: drop self-cite (id / title$\approx$0.95 / arXiv-base) $+$ already-cited; dedup};
+\node[gate, below=of s3] (s4) {\textbf{S4 COVERAGE\_GATE} \ \textbf{(D3)}: low coverage? $\rightarrow$ WIDEN ($N\uparrow$, $\le$3 terms, re-fuse), loop $\le$ 2};
+\node[gate, below=of s4] (s5) {\textbf{S5 RERANK\_GATE} \ \textbf{(D4)}: ambiguous (margin$<$0.05 $\lor$ pool$>$100)? $\rightarrow$ CE top-Kr; else keep RRF};
+\node[abst, below=of s5] (s6) {\textbf{S6 DECIDE\_ABSTAIN} \ \textbf{(D5)}: best $<\tau$ (LOCAL 0.35 / GLOBAL 0.25)? $\rightarrow$ ABSTAIN \{nearest 3\}};
+\node[pres, below=of s6] (s7) {\textbf{S7 PRESENT} ($+$opt \textbf{D6}): ranked list $+$ rule-based ``(Author, Year)'' stub over a real id};
+\foreach \a/\b in {s0/s1,s1/s2,s2/s3,s3/s4,s4/s5,s5/s6,s6/s7}
+  \draw[arrow] (\a) -- (\b);
+\draw[arrow] (s4.west) -- ++(-0.5,0) |- node[pos=0.25,left,font=\tiny]{WIDEN} (s2.west);
+\end{tikzpicture}
+
+\vspace{0.1cm}
+\scriptsize \textbf{Multi-step reasoning} = the re-prefetch widen loop (D3); \textbf{tool usage} = 9 typed tools (uniform \texttt{run()->dict}); \textbf{decisions on intermediate outputs} = D1 (query shape), D2 (candidates), D3 (retrieval stats), D4 (margin), D5 (calibrated score). Optional brain proposes from a closed legal set; rules clamp \& win.
+\end{frame}
+
+% ============================================================
+% SLIDE 12: AGENT EXAMPLE TRACE
+% ============================================================
+\begin{frame}[fragile]{10. Agent Example Trace}
+\textbf{Input}: a manuscript sentence with a \texttt{[CITATION]} marker
+\begin{lstlisting}[basicstyle=\ttfamily\tiny]
+{ "context":"Recent transformer rerankers improve precision but are too slow for [CITATION].",
+  "citing_title":"Efficient Two-Stage Citation Recommendation", "mode":"auto", "exclude_self":true }
+\end{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\tiny]
+S1 DETECT_MODE   (D1): context present, 11 words <= 60        -> LOCAL
+S2 PREFETCH          : dense||BM25 -> RRF; rrf_top1=0.71, overlap=0.32, pool=200
+S3 FILTER_KNOWN  (D2): drop self (title~match), dedup 3 versions -> pool 196
+S4 COVERAGE_GATE (D3): 0.71>=0.40, 196>=30, 0.32>=0.15        -> NOT fired
+S5 RERANK_GATE   (D4): margin 0.71-0.68 = 0.03 < 0.05         -> AMBIGUOUS -> CE top-Kr=100
+                       CE lifts arxiv:1706.03762 (Attention Is All You Need) -> 0.8123
+S6 DECIDE_ABSTAIN(D5): best 0.8123 >= tau 0.35                -> emit list
+Output: mode=local, paper_id=arxiv:1706.03762, score=0.8123, reranked=true,
+        decisions={rerank_used:true, rerank_pairs:100, self_excluded:1, brain_used:false}
+\end{lstlisting}
+\scriptsize Not ``embed $\rightarrow$ top-1'': \textbf{D4 spent the CE budget on a 0.03 margin, which changed the top result}. \textbf{Abstain path} (niche post-2021 topic): D3 widens twice, best stays 0.29 $<$ 0.35 $\Rightarrow$ \texttt{abstained:true} $+$ nearest 3, not a confident wrong paper.
+\end{frame}
+
+% ============================================================
+% SLIDE 13: DEPLOYMENT
+% ============================================================
+\begin{frame}{11. Deployment}
+\textbf{Four formats delivered (one core, identical behaviour)}
+\begin{itemize}\small
+  \item \textbf{REST API}: \texttt{POST /recommend}, \texttt{GET /related/\{id\}}, \texttt{/healthz}, \texttt{/version}
+  \item \textbf{Gradio UI}: LOCAL panel ($[$CITATION$]$ marker) $+$ GLOBAL panel (title$+$abstract), ``Why this paper?'' trace
+  \item \textbf{CLI}: \texttt{citerec recommend / related / index build / serve / train-reranker}
+  \item \textbf{Docker / Compose / HF Space (Docker SDK)}: same image local / CI / Space; brain auto-disables without a key
+\end{itemize}
+
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\textbf{Latency budget (GPU, hot index)}
+\begin{table}[h]
+\centering\scriptsize
+\begin{tabular}{lc}
+\toprule
+\textbf{Stage} & \textbf{Cost} \\
+\midrule
+embed / faiss / bm25 / rrf & 9 / 4 / 6 / 1\,ms \\
+\textbf{rerank} (gated, D4) & $\sim$71\,ms / 200 pairs \\
+brain (opt-in) & 0\,ms (off) / seconds (on) \\
+\textbf{total} (example) & $\sim$93\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Versioning \& safety}
+\begin{itemize}\scriptsize
+  \item \texttt{index\_version} / \texttt{model\_version\{\}} pinned on every response; scores comparable only within one version
+  \item \textbf{Blue/green re-embed}: build new, validate Recall@K, atomic flip, instant rollback
+  \item \texttt{/healthz} blocks dim mismatch (fails closed)
+  \item Not currently live-hosted -- deployable, not deployed
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 14: ETHICS, PRIVACY & FAIRNESS
+% ============================================================
+\begin{frame}{12. Ethics, Privacy \& Fairness}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Privacy}
+\begin{itemize}\small
+  \item LOCAL context = unpublished prose $\Rightarrow$ \textbf{brain OFF by default}; core path fully local (no network)
+  \item No raw-context logging when brain off; feedback as \texttt{query\_hash}
+  \item Secrets via env vars; public Space on permissive path only
+\end{itemize}
+\textbf{Robustness}
+\begin{itemize}\small
+  \item Dim guard, gated CE / \texttt{rerank:false} tier
+  \item numpy/sklearn fallback (\texttt{degraded\_mode}), never hard-fails
+  \item ``corpus = arXiv through 2021'' banner; never claims exhaustiveness
+\end{itemize}
+\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{Key risks \& mitigations}
+\begin{table}[h]
+\centering\scriptsize
+\begin{tabular}{ll}
+\toprule
+\textbf{Risk} & \textbf{Mitigation} \\
+\midrule
+Popularity / Matthew bias & head-vs-tail Recall; log-count debias \\
+Self-citation gaming & \texttt{exclude\_self} ON by default \\
+Recency (corpus 2021) & banner $+$ blue/green re-embed \\
+False confidence & \textbf{abstain gate} $+$ snippet/id \\
+Hallucinated sentence & rule stub over real id; ``draft -- verify'' \\
+Query privacy & brain opt-in; local core \\
+License hygiene & permissive ship path; research-only flagged \\
+\bottomrule
+\end{tabular}
+\end{table}
+\scriptsize The \textbf{popularity feedback loop} is the defining hazard of a learning recommender -- mitigated structurally (debias $+$ scrub $+$ dedup) and watched in \texttt{drift\_report.py}.
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% SLIDE 15: MONITORING & CONTINUAL LEARNING
+% ============================================================
+\begin{frame}{13. Monitoring \& Continual Learning}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Why non-optional}
+\begin{itemize}\small
+  \item Corpus is a \textbf{frozen 2021 snapshot} $\rightarrow$ recency decay
+  \item Citation language drifts (``LLM'', ``RAG'', ``diffusion'')
+\end{itemize}
+\textbf{New-data streams}
+\begin{itemize}\small
+  \item A: new papers / refreshed edges (scirepeval refresh)
+  \item B: implicit accept/reject feedback (\texttt{query\_hash})
+  \item C: explicit reviewer corrections (high-signal)
+\end{itemize}
+\textbf{Retrain loop} (HAtten iterative): re-mine $\rightarrow$ train $\rightarrow$ re-embed $\rightarrow$ re-prefetch (false-neg scrub) $\rightarrow$ offline gate $\rightarrow$ blue/green flip.
+\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{Monitoring (drift\_report.py)}
+\begin{itemize}\small
+  \item \textbf{Abstain rate} (D5) -- rising $\Rightarrow$ recency/topic gap
+  \item Coverage-widen rate (D3); rerank-fire rate (D4); self-rec rate (D2)
+  \item Acceptance rate; head-vs-tail Recall
+  \item Latency p50/p95; brain-fallback / degraded-mode rate
+  \item Input drift (OOV rate) $+$ embedding drift (PSI); out-of-snapshot hit rate
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{0.1cm}
+\centering
+\scriptsize Every metric bucketed by \texttt{index\_version}/\texttt{model\_version}; offline-vs-online divergence is diagnostic (the world moved, not the model). Blue/green guarantees a retrain can only replace a healthy model with a measurably-not-worse one.
+\end{frame}
+
+% ============================================================
+% SLIDE 16: KEY TAKEAWAYS & FUTURE WORK
+% ============================================================
+\begin{frame}{14. Key Takeaways \& Future Work}
+\textbf{Key takeaways}
+\begin{itemize}\small
+  \item End-to-end NLP system: data $\rightarrow$ training $\rightarrow$ evaluation $\rightarrow$ deployment $\rightarrow$ monitoring (SciLit/HAtten Prefetch$\rightarrow$Rerank)
+  \item Trained core = \textbf{context$\rightarrow$cited bi-encoder} on \emph{real citation edges}; one encoder, two modes; $+$ gated cross-encoder
+  \item \textbf{Agentic FSM} with 5 explicit decisions (D1--D5) on intermediate outputs $+$ honest abstain gate; deterministic, offline-capable
+  \item \textbf{Deployable}: REST $+$ Gradio $+$ CLI $+$ Docker/Compose $+$ HF Space $+$ one-button Colab H100 autopilot
+  \item Verified offline floor: LOCAL R@5/10 $=$ 1.0, MRR $=$ 0.92; GLOBAL R@10 $=$ 0.45 / R@50 $=$ 0.95 (the rung the trained model beats)
+  \item License-clean (CC0 corpus $+$ MIT/Apache models), privacy-preserving (brain off by default)
+\end{itemize}
+
+\textbf{Future work}
+\begin{enumerate}\small
+  \item Active learning from feedback (popularity-debiased, false-neg-scrubbed)
+  \item Corpus refresh past 2021 (blue/green re-embed); cross-discipline / non-English coverage
+  \item Larger 768-d backbones (SciNCL / SPECTER2) $+$ stronger reranker (\texttt{bge-reranker-base}) on A100/H100
+  \item Managed registry (MLflow) $+$ sharded FAISS $+$ acceptance-rate dashboard feeding hard-negative mining
+\end{enumerate}
+\end{frame}
+
+% ============================================================
+% SLIDE 17: RESOURCES & THANK YOU (Final slide)
+% ============================================================
+\begin{frame}{15. Project Resources \& Thank You}
+\begin{block}{Source code (public, MIT)}
+\centering
+\large \textbf{\url{https://github.com/ledinhminhquan/09_Citation_Recommendation}}
+\end{block}
+
+\textbf{Reference designs}
+\begin{itemize}\scriptsize
+  \item \textbf{SciLit} (ACL 2023): \url{https://github.com/nianlonggu/SciLit} \ -- \ \url{https://arxiv.org/abs/2306.03535}
+  \item \textbf{Local Citation Recommendation (HAtten, ECIR 2022)}: \url{https://github.com/nianlonggu/Local-Citation-Recommendation} \ -- \ \url{https://arxiv.org/abs/2112.01206}
+\end{itemize}
+
+\textbf{Verified stack} (HF Hub): corpus \texttt{gfissore/arxiv-abstracts-2021} (CC0) $\cdot$ bi-encoder \texttt{BAAI/bge-small-en-v1.5} (MIT) $\cdot$ reranker \texttt{cross-encoder/ms-marco-MiniLM-L6-v2} (Apache) $\cdot$ supervision \texttt{allenai/scirepeval} (ODC-BY, research) $+$ \texttt{saier/unarXive\_citrec} (CC-BY-SA) $\cdot$ eval \texttt{BeIR/scidocs} (CC-BY-SA).
+
+\vspace{0.25cm}
+\centering
+\Large\textbf{Thank you for your attention!}\\[0.2cm]
+\normalsize Le Dinh Minh Quan -- 23127460 -- 23CNTThuc \\
+\small CSC15012 -- Applications of NLP in Industry -- 2026
+\end{frame}
+
+\end{document}

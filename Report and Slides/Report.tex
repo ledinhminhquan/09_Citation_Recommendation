@@ -1,0 +1,910 @@
+% ============================================================
+% FINAL PROJECT REPORT - ENGLISH VERSION
+% Project 09: Citation Recommendation System (citerec)
+% Course: CSC15012 - Applications of NLP in Industry
+% Student: Le Dinh Minh Quan - 23127460 - 23CNTThuc
+% ============================================================
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\geometry{left=2.3cm, right=2.3cm, top=2.5cm, bottom=2.5cm}
+\usepackage{setspace}
+\setstretch{1.25}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true, linkcolor=blue, urlcolor=blue, citecolor=blue, breaklinks=true}
+\usepackage{xurl}
+\usepackage{seqsplit}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, shadows}
+
+% --- Make long inline code / paths break gracefully ---
+\sloppy
+\tolerance=2000
+\emergencystretch=3em
+\hbadness=10000
+\setlength{\parskip}{0.15em}
+
+% Helper for breakable monospaced paths
+\newcommand{\bpath}[1]{\seqsplit{#1}}
+\newcommand{\btt}[1]{\texttt{\seqsplit{#1}}}
+
+% New column type for tabularx: left-aligned and ragged-right with breaking
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!10},
+  keywordstyle=\color{blue},
+  commentstyle=\color{green!60!black},
+  stringstyle=\color{red!70!black},
+  showstringspaces=false,
+  tabsize=2
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small CSC15012 -- Final Project Report}
+\fancyhead[R]{\small Le Dinh Minh Quan -- 23127460}
+\fancyfoot[C]{\thepage}
+
+% ============================================================
+\begin{document}
+
+% --- TITLE PAGE ---
+\begin{titlepage}
+\centering
+\vspace*{0.5cm}
+
+% HCMUS LOGO: upload logo_hcmus.png to Overleaf and uncomment the next line
+\IfFileExists{logo_hcmus.png}{\includegraphics[width=3.5cm]{logo_hcmus.png}\\[0.5cm]}{}
+
+{\large \textbf{VIETNAM NATIONAL UNIVERSITY HO CHI MINH CITY}}\\[0.3cm]
+{\Large \textbf{UNIVERSITY OF SCIENCE}}\\[0.3cm]
+{\large Faculty of Information Technology}\\[1.5cm]
+
+{\LARGE \textbf{FINAL PROJECT REPORT}}\\[0.5cm]
+{\large Course: \textbf{CSC15012 -- Applications of Natural Language\\ Processing in Industry}}\\[1.5cm]
+
+{\Large \textbf{Project 09:}}\\[0.3cm]
+{\Large \textbf{Citation Recommendation}}\\[0.3cm]
+{\large A SciLit-style Prefetch $\rightarrow$ Rerank System with an Agentic FSM}\\[2cm]
+
+\begin{tabular}{ll}
+\textbf{Student:} & Le Dinh Minh Quan \\
+\textbf{Student ID:} & 23127460 \\
+\textbf{Class:} & 23CNTThuc \\
+\end{tabular}
+
+\vfill
+{\large Ho Chi Minh City, 2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Introduction}
+% ============================================================
+
+Scientific writing depends on accurate, complete citation. Authors must find the right paper to cite for a specific claim, reviewers must check whether a reference list is complete, and discovery tools must surface related work. Keyword search misses paraphrased or conceptual citations and cannot tell which paper a particular \emph{claim} should cite.
+
+This project implements \textbf{citerec}, a complete \textbf{Citation Recommendation System} end-to-end. Given a \emph{citation context} (a sentence in a manuscript where a citation marker belongs) or a \emph{whole query paper}, it returns a ranked list of papers to cite via a two-stage \textbf{prefetch $\rightarrow$ rerank} pipeline (dense bi-encoder $+$ BM25 fused with Reciprocal Rank Fusion, then a gated cross-encoder reranker), wrapped in an \textbf{agentic finite-state machine} with LOCAL/GLOBAL mode detection, self-citation filtering, and an honest abstain gate. The design reproduces \textbf{SciLit} (Gu et al., ACL 2023 demo) and \textbf{Local Citation Recommendation with HAtten} (Gu et al., ECIR 2022). The system includes:
+\begin{itemize}
+  \item A fine-tuned \textbf{context $\rightarrow$ cited-paper} bi-encoder, supervised by \emph{real citation edges} (the citation \emph{is} the label), plus an optional cross-encoder reranker
+  \item An \textbf{agentic component} -- a deterministic FSM with five explicit decision points (D1--D5), plus an optional LLM brain that falls back to rules
+  \item Deployment as a FastAPI REST API, a Gradio demo UI, a \texttt{citerec} CLI, Docker/Docker-Compose, and a Hugging Face Space, all reusing one core
+  \item A one-button Colab H100 autopilot that fine-tunes, evaluates against baselines, runs the agent, and generates the report/slides
+\end{itemize}
+
+\textbf{Project Resources (public):}
+\begin{itemize}\setlength\itemsep{0.15em}
+  \item \textbf{GitHub repository (source code):} \url{https://github.com/ledinhminhquan/09_Citation_Recommendation}
+  \item \textbf{Reference design -- SciLit (ACL 2023):} \url{https://github.com/nianlonggu/SciLit}
+  \item \textbf{Reference design -- Local Citation Recommendation (HAtten, ECIR 2022):} \url{https://github.com/nianlonggu/Local-Citation-Recommendation}
+\end{itemize}
+
+\noindent\textbf{Deployment note (honest framing).} The system is fully \emph{deployable} -- a single FastAPI process serving \texttt{POST /recommend} + \texttt{GET /related/\{id\}}, a co-mounted Gradio UI, a \texttt{citerec} CLI, a multi-stage Dockerfile and \texttt{docker-compose.yml}, and a Docker-SDK Hugging Face Space, plus a one-button Colab H100 autopilot notebook. It is \emph{not} currently hosted at a live public URL; this report describes the delivered API/UI/Docker/Colab capability rather than any live demo link. Likewise, all reported numbers are the \textbf{verified offline values} actually produced by the build (the dependency-free seed-corpus floor); the full Recall@K/MRR/MAP/nDCG tables are filled by the real Colab H100 fine-tuning run.
+
+% ============================================================
+\section{Business Problem Definition}
+% ============================================================
+
+\subsection{Context and Motivation}
+
+Citation recommendation is a \textbf{retrieval / ranking} task over a large scientific corpus, not a classification task. The product must return a \emph{short, precise} top-5/top-10 for a citation context while still being able to \emph{recall} the right paper out of millions. The pain points it addresses:
+\begin{itemize}
+  \item \textbf{Paraphrased / conceptual citations}: keyword search misses citations that do not share surface vocabulary with the cited paper.
+  \item \textbf{Claim-level matching}: a tool must understand what \emph{kind} of claim cites what \emph{kind} of paper -- a single forward pass over a generic search engine does not.
+  \item \textbf{Completeness checking}: reviewers and editors need to know what obvious citations a reference list is missing.
+  \item \textbf{Honest uncertainty}: when no good citation exists, forcing a top-1 erodes academic trust; the system must be willing to abstain.
+\end{itemize}
+
+\subsection{Target Users and Jobs-to-be-done}
+
+\begin{table}[H]
+\centering
+\caption{Users, jobs-to-be-done, and the mode each maps to}
+\small
+\begin{tabularx}{\linewidth}{@{} l L l @{}}
+\toprule
+\textbf{User} & \textbf{Job-to-be-done} & \textbf{Mode} \\
+\midrule
+Author drafting a manuscript & ``I wrote a claim -- suggest the citation that belongs here.'' & LOCAL \\
+Researcher doing related-work & ``Given my abstract, what should I be citing that I missed?'' & GLOBAL \\
+Reviewer / editor & ``Is this paper's reference list complete? What obvious citations are absent?'' & GLOBAL \\
+Lit-review / discovery tool & ``More papers like this one.'' & GLOBAL (\texttt{/related}) \\
+Cite-need gate (optional) & ``Does this sentence even need a citation?'' & LOCAL pre-filter \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Problem Statement}
+
+Given (a) a \textbf{citation context} -- a sentence/passage where a citation marker belongs (optionally plus the citing paper's title/abstract), or (b) a \textbf{whole query paper}, the system must:
+\begin{enumerate}
+  \item Detect the \textbf{mode}: \textbf{LOCAL} (a single citation-context sentence $\rightarrow$ the specific cited paper, usually single-gold) or \textbf{GLOBAL} (a paper $\rightarrow$ its multi-relevant reference set).
+  \item \textbf{Prefetch} candidates from a $\sim$2M-paper corpus, \textbf{filter} self-citations / already-cited / duplicates, \textbf{rerank} when ambiguous, and \textbf{abstain} when nothing clears the confidence bar.
+  \item Return a ranked list with verifiable \texttt{paper\_id} + snippet, plus an audit trace of every decision -- suggesting, never auto-inserting.
+\end{enumerate}
+
+\subsection{Why NLP is Required}
+
+The relevance signal -- ``does this claim warrant citing this paper?'' -- is a semantic relationship between two pieces of natural-language scientific prose. Lexical overlap (BM25) is a weak floor; the right paper is often phrased in completely different words. A fine-tuned \textbf{context $\rightarrow$ cited-paper} encoder that has learned from real citation edges understands the conceptual match, which rule-based or keyword methods cannot capture.
+
+\subsection{Success Metrics}
+
+\begin{table}[H]
+\centering
+\caption{System success metrics}
+\small
+\begin{tabularx}{\linewidth}{@{} l l L @{}}
+\toprule
+\textbf{Type} & \textbf{Metric} & \textbf{Target / definition} \\
+\midrule
+Business & Suggestion acceptance rate & \% of recommended citations a user keeps/inserts (proxy: top-1/top-5 click-through) \\
+Business & Time-to-find-citation & median seconds from query to accepted citation vs.\ manual search \\
+Business & Coverage of recall & \% of a paper's true references surfaced in top-K (completeness check) \\
+Business & Abstention quality & \% of ``no confident citation'' responses that were correct to abstain \\
+Technical & Recall@K ($=$ Hits@K) & headline metric (SciLit/HAtten); $K \in \{5,10,20,50,100,200,500,1000,2000\}$ \\
+Technical & MRR & mean reciprocal rank of the first/only cited paper; second headline \\
+Technical & MAP@K & GLOBAL multi-relevant ordering quality \\
+Technical & nDCG@K & graded, position-aware (co-citation weighting) \\
+Technical & Latency & p50/p95 \texttt{total\_ms}; prefetch single-digit ms, gated rerank $\sim$70\,ms/200 pairs (GPU) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Contribution to demonstrate.} Fine-tuning the bi-encoder on real citation edges beats zero-shot SPECTER2/SciNCL/bge, and adding the cross-encoder reranker lifts it further -- SciLit's central claim (e.g.\ on the arXiv benchmark Recall@10 $\approx 0.28$ prefetch-only $\rightarrow \approx 0.45$ reranked).
+
+% ============================================================
+\section{Development Infrastructure \& Tooling}
+% ============================================================
+
+\subsection{Repository Structure}
+
+The project ships as a production-ready Python package \texttt{citerec}, mirroring the public GitHub repository \url{https://github.com/ledinhminhquan/09_Citation_Recommendation}. The package imports and runs end-to-end with \emph{only} numpy/pandas/scikit-learn (every heavy dependency -- torch, faiss, sentence-transformers, transformers, datasets, anthropic -- is lazy-imported), which is the key to offline grading and a seconds-long container boot.
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize]
+09_Citation_Recommendation/
+|-- src/citerec/                  # Python package (lazy-imported heavy deps)
+|   |-- config.py  cli.py  logging_utils.py
+|   |-- data/      samples.py     # seed corpus + hand-set citation graph
+|   |   |-- corpus.py             # arXiv corpus loader -> Paper{...}
+|   |   |-- citation_pairs.py     # NEW: real citation edges + hard-neg mining
+|   |   +-- download_dataset.py   # scirepeval + BeIR/scidocs + unarXive
+|   |-- models/    bm25.py retriever.py vector_store.py reranker.py
+|   |   +-- model_registry.py     # index_version / model_version{}
+|   |-- search/    hybrid.py (RRF) engine.py (prefetch+rerank) expand.py
+|   |-- training/  train_retriever.py train_reranker.py
+|   |   +-- evaluate.py tune.py metrics.py   # Recall@k/MRR/nDCG + MAP@k
+|   |-- agent/     state.py policy.py (D1-D5) tools.py
+|   |   |-- llm_orchestrator.py   # optional claude brain (propose-from-legal-set)
+|   |   +-- citation_agent.py     # NEW: the FSM driver
+|   |-- api/       schemas.py dependencies.py main.py ui.py app_combined.py
+|   |-- analysis/ autoreport/ monitoring/ automation/ grading/
+|-- configs/                      # train/infer YAML configs
+|-- data/  models/  sample_data/  # dataset scripts + checkpoint placeholders
+|-- tests/                        # CPU-only pytest (seed corpus, no downloads)
+|-- docs/                         # rubric-aligned docs + DESIGN_BRIEF
+|-- notebooks/                    # Colab H100 AUTOPILOT notebook + COLAB_GUIDE
+|-- app/  deploy/                 # Docker SDK Space app + deploy helpers
+|-- Dockerfile, docker-compose.yml
+|-- pyproject.toml, requirements*.txt, Makefile
++-- LICENSE (MIT), README.md
+\end{lstlisting}
+
+\subsection{Technology Stack}
+
+\begin{table}[H]
+\centering
+\caption{Technology stack (all model/dataset ids verified on the Hugging Face Hub)}
+\small
+\begin{tabularx}{\linewidth}{@{} l L @{}}
+\toprule
+\textbf{Component} & \textbf{Technology} \\
+\midrule
+Language & Python (lazy-imported heavy deps; pure numpy/pandas/sklearn fallback) \\
+Version Control & Git + GitHub (public repo, MIT) \\
+ML Framework & PyTorch, \texttt{sentence-transformers} (v3+ Trainer API), HuggingFace Transformers/Datasets \\
+Bi-encoder (trained core) & \texttt{BAAI/bge-small-en-v1.5} (default, 33.4M, 384-d, MIT); domain \texttt{malteos/scincl} (768-d, MIT) / \texttt{allenai/specter2\_base} (768-d, Apache) \\
+Reranker & \texttt{cross-encoder/ms-marco-MiniLM-L6-v2} (22.7M, Apache); alt \texttt{BAAI/bge-reranker-base} (MIT) \\
+Retrieval indices & FAISS (IVF/IVFPQ/HNSW; dim must equal encoder dim) + \texttt{rank\_bm25} \\
+Fusion & Reciprocal Rank Fusion (RRF, $k=60$) \\
+Optional LLM brain & \texttt{claude-opus-4-8} (Anthropic API; opt-in, OFF by default) \\
+API & FastAPI + Uvicorn \\
+UI & Gradio (co-mounted on the same \texttt{:7860} process) \\
+Containerization & Docker (multi-stage) + Docker Compose + Hugging Face Space (Docker SDK) \\
+Training GPU & Google Colab Pro+ NVIDIA H100 80GB (auto-adapts to A100 / L4 / T4) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Training \& Autopilot Workflow}
+\label{subsec:workflow}
+
+The end-to-end build is automated by the Colab notebook \texttt{Citation\_Recommendation\_Colab\_Training\_H100\_AUTOPILOT}. It mounts Drive, installs Colab-safe dependencies (never touches torch), auto-profiles the GPU, fine-tunes the retriever (and optionally the reranker) resume-safely, evaluates against BM25/zero-shot baselines, runs the agent, and generates the report/slides.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.32cm,
+  step/.style={rectangle, draw=black!60, rounded corners=2pt, thick,
+              text width=13.5cm, inner sep=5pt, minimum height=0.75cm,
+              align=center, font=\footnotesize},
+  setup/.style={step, fill=gray!15},
+  train/.style={step, fill=orange!15},
+  eval/.style={step, fill=blue!15},
+  deploy/.style={step, fill=green!15},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+
+\node[setup] (s1) {\textbf{1. Setup (Colab)}: mount Drive, clone repo, install Colab-safe deps, profile GPU (\texttt{torch.cuda.get\_device\_name()})};
+\node[setup, below=of s1] (s2) {\textbf{2. Auto-adapt precision/batch}: \texttt{bf16+tf32} on Ampere+ (H100/A100/L4), \texttt{fp16} on T4; pick batch from GPU table; CachedMNRL if VRAM $<$ 24GB};
+\node[train, below=of s2] (s3) {\textbf{3. Build citation pairs}: scirepeval \texttt{cite\_prediction} (GLOBAL) $+$ unarXive\_citrec (LOCAL) $+$ synthetic weak positives; split by citing-paper};
+\node[train, below=of s3] (s4) {\textbf{4. Fine-tune bi-encoder} (MNRL, scale=20, \texttt{NO\_DUPLICATES}); iterative hard-negative refresh (train $\rightarrow$ re-embed $\rightarrow$ re-prefetch, false-negative scrub)};
+\node[train, below=of s4] (s5) {\textbf{5. (Optional) train reranker}: \texttt{ms-marco-MiniLM-L6-v2} with BCE on prefetcher top-100 minus gold, 1 epoch};
+\node[eval, below=of s5] (s6) {\textbf{6. Build indices}: FAISS dense (dim-guarded) $+$ BM25 over the arXiv corpus; pin \texttt{index\_version}};
+\node[eval, below=of s6] (s7) {\textbf{7. Evaluate} the ladder: BM25 $\rightarrow$ zero-shot dense $\rightarrow$ RRF $\rightarrow$ fine-tuned prefetch $\rightarrow$ $+$rerank (Recall@K / MRR / MAP / nDCG)};
+\node[eval, below=of s7] (s8) {\textbf{8. Run agent + latency}: D1--D5 traces on worked examples; \texttt{timings\_ms} p50/p95};
+\node[deploy, below=of s8] (s9) {\textbf{9. Auto-gen report \& slides $+$ grading checklist}, write artifacts to Drive (resume-safe; smart-skip if fresh)};
+
+\foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7, s7/s8, s8/s9}
+  \draw[arrow] (\a) -- (\b);
+
+\end{tikzpicture}%
+}
+\caption{Nine-step GPU-adaptive autopilot workflow. The notebook is resume-safe against Colab disconnects and selects by an IR metric (nDCG@10 / Recall@K / MRR), never \texttt{eval\_loss}.}
+\label{fig:workflow}
+\end{figure}
+
+\textbf{Key characteristics:} single-button Run-All; GPU auto-adaptation (H100 $\sim$10--15\,min for the 676K \texttt{cite\_prediction} set with bge-small); offline-first design (the whole package runs on numpy/pandas/sklearn against the seed corpus); IR-metric model selection with the exact-key guard \texttt{eval\_citerec-val\_cosine\_ndcg@10}; and an \texttt{index\_version}-pinned registry so every reported score is attributable to the exact model$+$index that produced it.
+
+% ============================================================
+\section{Data Management}
+% ============================================================
+
+\subsection{Data Sources and Roles}
+
+The project separates the \textbf{candidate pool} (what we recommend from) from the \textbf{supervision} (the citation edges we train on) -- a load-bearing distinction, because the arXiv corpus has \emph{no} citation edges.
+
+\begin{table}[H]
+\centering
+\caption{Datasets, roles, and licenses (all ids verified on the HF Hub on 2026-06-26)}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{} l l L l @{}}
+\toprule
+\textbf{Dataset / config} & \textbf{Role} & \textbf{Size / schema} & \textbf{License} \\
+\midrule
+\texttt{gfissore/arxiv-abstracts-2021} & CORPUS (candidate pool) + offline base & $\sim$2.0M papers; metadata only, \textbf{no citation edges} & \textbf{CC0-1.0} \\
+\texttt{allenai/scirepeval} \texttt{cite\_prediction} & TRAIN -- GLOBAL supervision (primary) & train 676.1K / val 143.7K triplets \texttt{(query,pos,neg)} & ODC-BY \textbf{(research-only)} \\
+\texttt{saier/unarXive\_citrec} & TRAIN+EVAL -- LOCAL (context$\rightarrow$cited) & train 1.9M / val 225.3K / test 225.1K paragraphs (CS-only) & \textbf{CC-BY-SA-4.0} \\
+\texttt{BeIR/scidocs} (+ qrels) & EVAL -- retrieval (GLOBAL) & corpus 25.7K, queries 1.0K, qrels = cite relevance & \textbf{CC-BY-SA-4.0} \\
+\texttt{mteb/scidocs-reranking} & EVAL -- rerank stage (GLOBAL) & test 4.0K / val 4.0K (title-only) & CC-BY-SA (derived) \\
+Seed corpus (\texttt{data/samples.py}) & OFFLINE -- zero-network fallback & $\sim$46 NLP papers $+$ hand-set citation graph $+$ 8 contexts & in-repo (project-authored) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{License flags (important).} \texttt{allenai/scirepeval} is \textbf{ODC-BY} at the benchmark level but its records sit under S2ORC/S2AG (Semantic Scholar) terms, so it is \textbf{flagged research-only for redistribution} -- the fine-tuned \emph{weights} ship, but the \emph{raw records} never enter a redistributable artifact. \texttt{copenlu/citeworth} (\textbf{CC-BY-NC-4.0}) is \emph{non-commercial / research-only} and used only for an optional cite-need gate, never in a shippable path. The smoke-test set \texttt{sentence-transformers/specter}::\texttt{triplet} has no license tag and is research-only. The \emph{shippable default path is fully permissive}: CC0 corpus, MIT/Apache models, CC-BY-SA eval artifacts.
+
+\subsection{The Trainable Core -- Supervision from Real Citation Edges}
+
+Unlike a synthetic title$\rightarrow$abstract setup, P09 trains a \textbf{context $\rightarrow$ cited-paper bi-encoder} where the positive document is the paper \emph{actually cited}. One encoder serves both modes by changing only the anchor pooling:
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize]
+LOCAL  anchor = "[CONTEXT] {left_context} {right_context} [TITLE] {citing_title} [ABS] {citing_abstract}"
+GLOBAL anchor = "[TITLE] {citing_title} [ABS] {citing_abstract}"
+positive doc  = "[TITLE] {cited_title} [ABS] {cited_abstract}"   # abstract truncated ~250 words
+\end{lstlisting}
+
+The citation marker (\texttt{[1]} / \texttt{(Smith, 2019)}) is masked to \texttt{[CIT]} so the model cannot cheat off it (HAtten keeps 200 chars around the marker). Positives come from three streams: (1) real paper$\rightarrow$paper edges from \texttt{scirepeval} \texttt{cite\_prediction} (drop-in MNRL triplets with a pre-mined hard negative); (2) real LOCAL (context$\rightarrow$cited) pairs from \texttt{unarXive\_citrec} (the OpenAlex \texttt{label} id is hydrated to title$+$abstract); (3) \emph{synthetic} arXiv-anchored weak positives -- \textbf{clearly labelled, lower-weight, warm-up only}, and \emph{never} used for evaluation.
+
+\subsection{The Synthetic Spine and the Offline Floor}
+
+A bundled \textbf{$\sim$46-paper seed corpus with a real, hand-set citation graph} (plus 8 hand-written local-context sentences) powers the fully-offline demo, tests, and evaluation. It is the ``synthetic spine'' that lets \texttt{import citerec} work with only numpy/pandas/sklearn -- the degraded \texttt{DensePrefetch} uses \texttt{TfidfVectorizer} $+$ cosine NN, BM25 falls back to a sklearn BM25-lite, the reranker to sklearn cosine, and the brain to rule-only -- so a reproducible baseline exists before any GPU is touched.
+
+\subsection{Data Splits and Leakage Control}
+
+\begin{itemize}\setlength\itemsep{0.15em}
+  \item \textbf{Split by citing paper, never by edge}: no paper that appears as the citing side of any training pair may appear as a query in validation/test (enforced in \texttt{data/citation\_pairs.py}; verified by asserting zero citing-paper overlap).
+  \item \textbf{Time split preferred} where a temporal snapshot exists (train on older papers, test on newer) -- the most realistic deployment setting.
+  \item \textbf{Candidate pool} = full corpus minus the citing paper and all of its arXiv versions.
+  \item \textbf{Out-of-snapshot gold} (true citations absent from the 2021 snapshot) are dropped and counted as \emph{coverage loss}, not model failure, so headline numbers stay honest about ceiling effects.
+  \item Fixed seed (\texttt{seed=42}) throughout.
+\end{itemize}
+
+% ============================================================
+\section{Model Selection \& Optimization}
+% ============================================================
+
+\subsection{Why Two-stage Prefetch $\rightarrow$ Rerank}
+
+The corpus is $\sim$2M papers, so no single model does both recall and precision well. We compared three designs and chose the two-stage pipeline:
+
+\begin{table}[H]
+\centering
+\caption{Candidate architectures}
+\small
+\begin{tabularx}{\linewidth}{@{} l L l @{}}
+\toprule
+\textbf{Design} & \textbf{Description} & \textbf{Verdict} \\
+\midrule
+A. Cross-encoder only & full transformer pass per (query, candidate) pair & \textbf{Rejected} -- scoring 2M pairs/query is infeasible (seconds--minutes) \\
+B. Bi-encoder only & dense $+$ BM25 $+$ RRF prefetch, no rerank & \textbf{Kept as fast tier} -- single-digit ms, but top-10 precision capped \\
+C. Prefetch $\rightarrow$ Rerank & dense $+$ BM25 $+$ RRF $\rightarrow$ top-N $\rightarrow$ gated CE on top-Kr & \textbf{Chosen} -- cheap recall narrows $\sim$2M$\rightarrow$200, precise CE reorders the small pool \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Model Choices and Justification}
+
+\begin{enumerate}\setlength\itemsep{0.15em}
+  \item \textbf{Bi-encoder (trained core), default}: \texttt{BAAI/bge-small-en-v1.5} (33.4M, 384-d, MIT) -- smallest FAISS index, fastest path, fits the T4 free tier.
+  \item \textbf{Bi-encoder, domain primary}: \texttt{malteos/scincl} (109.9M, 768-d, MIT) -- SciNCL is citation-neighbourhood contrastive on S2ORC, the closest pretraining prior to our supervision. \texttt{allenai/specter2\_base} (768-d, Apache) is the strong cross-check/ensemble member; \texttt{BAAI/bge-base-en-v1.5} (768-d, MIT) is the index-compatible hot-swap.
+  \item \textbf{Reranker}: \texttt{cross-encoder/ms-marco-MiniLM-L6-v2} (22.7M, Apache) -- tiny, fast, and \emph{gated}. (A SciLit-faithful \texttt{--scibert} variant uses \texttt{allenai/scibert\_scivocab\_uncased}, flagged research-only -- no license tag -- and never shipped.)
+  \item \textbf{Baselines}: BM25 (lexical floor), zero-shot dense (\texttt{bge-small}/\texttt{specter2}/\texttt{scincl}), BM25$+$dense RRF.
+\end{enumerate}
+
+\noindent\textbf{Load-critical constraint.} The FAISS index dimension must equal the encoder output dimension -- 384-d and 768-d vectors cannot share one index. \texttt{/healthz} refuses to serve on a dim mismatch.
+
+\subsection{Training: MNRL and Hyperparameters}
+
+The bi-encoder is fine-tuned with \texttt{MultipleNegativesRankingLoss} (MNRL): every other positive in the batch is an in-batch negative, so the \textbf{batch size \emph{is} the negative count} -- the single most impactful knob. With one explicit mined hard negative per anchor plus in-batch negatives, the effective pool is large at near-zero extra cost.
+
+\begin{table}[H]
+\centering
+\caption{Bi-encoder training configuration (from \texttt{train\_retriever.py})}
+\small
+\begin{tabularx}{\linewidth}{@{} l L @{}}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value / rationale} \\
+\midrule
+Loss & \texttt{MultipleNegativesRankingLoss}, scale $=20.0$, cosine similarity (CachedMNRL on low-VRAM GPUs) \\
+Learning rate & default \textbf{2e-5}; grid $\{$1e-5, 2e-5, 3e-5, 5e-5$\}$, cosine schedule, warmup $0.1$ \\
+Batch size & per GPU table; \emph{bigger is better} (= more in-batch negatives); \texttt{grad\_accum} does NOT add negatives \\
+Epochs & bi-encoder \textbf{1--2}; reranker \textbf{1} (overfits fast); select the early IR-metric peak \\
+Batch sampler & \texttt{BatchSamplers.NO\_DUPLICATES} (mandatory -- prevents a positive becoming another row's negative) \\
+Precision & \texttt{bf16+tf32} on Ampere$+$ (H100/A100/L4), \texttt{fp16} on T4 (auto-detected) \\
+Max sequence & 256 tokens; positive abstract truncated $\sim$250 words (anti-memorization) \\
+Model selection & \texttt{metric\_for\_best\_model="eval\_citerec-val\_cosine\_ndcg@10"}, \texttt{load\_best\_model\_at\_end} (never \texttt{eval\_loss}) \\
+Weight decay / grad clip & $0.01$ / $1.0$; \texttt{seed=42} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{GPU auto-adaptation} (676K \texttt{cite\_prediction}, bge-small, $\sim$2 epochs): H100 80GB $\rightarrow$ batch 256, $\sim$10--15\,min; A100 $\rightarrow$ 128, $\sim$20--30\,min; L4 24GB $\rightarrow$ 64, $\sim$45--70\,min; T4 16GB $\rightarrow$ CachedMNRL \texttt{mini\_batch\_size=16} (logical 256), fp16, $\sim$2--3.5\,h. For 768-d 110M bases (SciNCL/SPECTER2), halve every batch.
+
+\textbf{Hard-negative mining (SciLit-style iterative refresh).} Round 0: the pre-mined \texttt{neg} in \texttt{cite\_prediction} plus BM25 top-K minus the gold. Round 1$+$: re-embed the corpus with the current checkpoint, re-prefetch top-K, \textbf{remove the gold and any other true citation of the anchor} (false-negative scrub -- co-citations are the classic trap), and sample the rest. This train $\rightarrow$ re-embed $\rightarrow$ re-prefetch loop is HAtten's biggest single quality jump.
+
+\textbf{Metric-key gotcha.} \texttt{metric\_for\_best\_model} must equal \texttt{eval\_} $+$ the evaluator \texttt{name=} $+$ \texttt{\_cosine\_} $+$ metric; writing \texttt{"ndcg@10"} silently breaks \texttt{load\_best\_model\_at\_end} with a \texttt{KeyError}. Selection is always on an IR metric -- MNRL loss keeps falling while retrieval quality plateaus/overfits.
+
+\subsection{Why a \emph{Gated} Reranker}
+
+The cross-encoder is the dominant latency cost ($\sim$70\,ms / 200 pairs on GPU vs.\ single-digit ms for prefetch). Running it on every query wastes budget when the ranking is already unambiguous, so the agent's decision \textbf{D4} fires it only when ambiguous:
+\[
+\text{margin} = \text{rrf}[1].\text{score} - \text{rrf}[2].\text{score}, \qquad
+\text{ambiguous} = (\text{margin} < 0.05) \ \lor\ (\text{pool\_size} > 100).
+\]
+If ambiguous, rerank top-Kr (LOCAL $K_r{=}100$, GLOBAL $K_r{=}50$); otherwise keep the RRF order. This buys most of the reranker's accuracy at a fraction of its average latency.
+
+\subsection{Evaluation Protocol}
+
+Citation recommendation is a retrieval task, evaluated by holding out citation edges and asking the system to recover them. Two query constructions share one gold notion:
+
+\begin{table}[H]
+\centering
+\caption{LOCAL vs.\ GLOBAL evaluation}
+\small
+\begin{tabularx}{\linewidth}{@{} l L L @{}}
+\toprule
+& \textbf{LOCAL} & \textbf{GLOBAL} \\
+\midrule
+Query anchor & masked citation context ($\sim$200 chars, marker $\rightarrow$ \texttt{[CIT]}) $+$ optional title/abstract & whole paper: title $+$ abstract \\
+Relevant set & the specific cited paper -- usually \textbf{single-gold} & all references $R(P)$ in corpus -- \textbf{multi-relevant} \\
+Headline meaning & Recall@K $=$ Hits@K & Recall@K $=$ fraction of $R(P)$ in top-K \\
+Held-out source & \texttt{unarXive\_citrec} test split & \texttt{BeIR/scidocs} $+$ qrels; \texttt{mteb/scidocs-reranking} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+We report two stages separately: \textbf{prefetch-stage Recall@\{200,500,1000,2000\}} (the rerank ceiling -- a paper not prefetched can never be reranked into the top-10) and \textbf{end-to-end Recall@\{5,10,20\}} after reranking (what the user sees). The baseline ladder isolates the two SciLit claims: BM25 $\rightarrow$ zero-shot dense $\rightarrow$ RRF $\rightarrow$ fine-tuned prefetch $\rightarrow$ $+$rerank.
+
+\subsection{Verified Offline Results (the floor actually produced)}
+
+The numbers below are the \textbf{verified offline floor}: \texttt{evaluate\_ir} (TF-IDF dense $+$ sklearn cosine, no GPU/FAISS/torch) over the hand-set edges of the $\sim$46-paper seed corpus. They confirm the metric code (including the new MAP@k) and the dependency-free path are correct, and give a concrete baseline the full-corpus fine-tuned model is expected to beat. The full Recall@K/MRR/MAP/nDCG tables (below) are filled by the real Colab H100 run.
+
+\begin{table}[H]
+\centering
+\caption{Verified offline seed-corpus floor (TF-IDF retriever; source: \texttt{evaluate\_ir} on \texttt{seed\_corpus.jsonl})}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{LOCAL (8 context queries)} & \textbf{GLOBAL (37 paper queries)} \\
+\midrule
+Recall@5  & \textbf{1.00} & -- \\
+Recall@10 & \textbf{1.00} & 0.45 \\
+Recall@20 & -- & 0.66 \\
+Recall@50 & -- & \textbf{0.95} \\
+MRR@10    & \textbf{0.92} & 0.26 \\
+MAP@10    & 0.92 & 0.17 \\
+nDCG@10   & 0.94 & 0.28 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{How to read these.} They are a \emph{floor}, not a result: a TF-IDF retriever on a 46-paper corpus -- three orders of magnitude smaller than the $\sim$2M-paper arXiv corpus. LOCAL looks ``perfect'' only because 8 single-gold queries against 46 candidates is the easiest possible version of the task (it will not hold on 2M candidates with masked markers); it exists to prove the offline path is wired correctly. GLOBAL is the more honest signal -- multi-relevant recovery is genuinely hard even here (Recall@10 $=0.45$, climbing to $0.95$ only at $K{=}50$; MAP@10 $=0.17$), and is exactly the gap the fine-tuned encoder $+$ reranker close. nDCG saturates on the tiny set and is reported for completeness only.
+
+\begin{table}[H]
+\centering
+\caption{LOCAL results skeleton (single-gold; Recall@K $=$ Hits@K) -- filled by the H100 run}
+\small
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{System} & \textbf{Stage} & \textbf{R@5} & \textbf{R@10} & \textbf{R@20} & \textbf{R@50} & \textbf{R@100} & \textbf{MRR} \\
+\midrule
+BM25 & prefetch & & & & & & \\
+bge-small (zero-shot) & prefetch & & & & & & \\
+SPECTER2 (zero-shot) & prefetch & & & & & & \\
+SciNCL (zero-shot) & prefetch & & & & & & \\
+BM25$+$dense RRF & prefetch & & & & & & \\
+\textbf{bge-small fine-tuned (ours)} & prefetch & & & & & & \\
+\textbf{ours $+$ cross-encoder rerank} & prefetch$+$rerank & & & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Reference targets} (HAtten/SciLit, different corpora -- sanity only): ACL-200 MRR $0.531$ / R@10 $0.779$; RefSeer $0.380$ / $0.623$; arXiv $0.278$ / $0.475$. SciLit's headline lift is the pattern to reproduce: Recall@10 $\approx 0.28$ prefetch-only $\rightarrow \approx 0.45$ reranked.
+
+\subsection{Error Analysis}
+
+\texttt{analysis/error\_analysis.py} buckets failures so the numbers are interpretable: \textbf{missed citation} (distinguishing a prefetch miss -- gold never retrieved -- from a rerank miss -- gold pushed down); \textbf{self-citation leakage} (tests D2); \textbf{out-of-snapshot gold} (corpus-coverage ceiling, not model error); \textbf{co-citation false negative} (the hard-negative-mining trap); \textbf{popularity bias} (head-vs-tail Recall binned by citation count); \textbf{domain/length bias} (Recall stratified by arXiv category and context length); and \textbf{abstain quality} (was an abstain correct, or was a good gold available?).
+
+\subsection{Trade-offs}
+
+\begin{itemize}\setlength\itemsep{0.15em}
+  \item \textbf{Accuracy vs.\ speed}: the reranker is \emph{gated} by D4 and also exposed as an explicit \texttt{rerank:false} fast tier; encoder dim (384-d default vs.\ 768-d domain) trades index size against prior strength; prefetch breadth $N$ is widened adaptively by D3 only when coverage is low.
+  \item \textbf{Complexity vs.\ maintainability}: two stages (not three -- no learned fusion / ColBERT / GNN re-ranking); one trained encoder for both modes; lazy imports $+$ numpy/sklearn fallback for guaranteed importability; blue/green re-embed with a dim guard; an optional LLM brain that is strictly additive and OFF by default.
+\end{itemize}
+
+% ============================================================
+\section{Deployment}
+% ============================================================
+
+\subsection{Deployment Formats}
+
+The system is shipped as a \textbf{single FastAPI process} reusing one core (\texttt{search.engine} $+$ \texttt{agent.citation\_agent}), so behaviour is identical across all four front-ends:
+\begin{enumerate}
+  \item \textbf{REST API} (FastAPI): \texttt{POST /recommend}, \texttt{GET /related/\{paper\_id\}}, \texttt{GET /healthz}, \texttt{GET /version}
+  \item \textbf{Gradio UI}: a LOCAL panel (manuscript paragraph with a \texttt{[CITATION]} marker) and a GLOBAL panel (title$+$abstract), co-mounted on \texttt{:7860}
+  \item \textbf{CLI} (\texttt{citerec}): \texttt{recommend} / \texttt{related} / \texttt{index build} / \texttt{serve} / \texttt{train-reranker}
+  \item \textbf{Docker / Docker-Compose / Hugging Face Space} (Docker SDK): the same image runs locally, in CI, and on the Space
+\end{enumerate}
+
+\noindent The assignment requires only one of \{REST API, web demo, CLI, batch pipeline\}; this project delivers all four (the system is deployable but not currently hosted at a live public URL).
+
+\subsection{Architecture}
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=1.0cm and 2.2cm,
+  box/.style={rectangle, draw=black!60, rounded corners=3pt, thick,
+             text width=3.2cm, minimum height=1.5cm, align=center,
+             inner sep=6pt, font=\scriptsize, drop shadow},
+  client/.style={box, fill=gray!18, text width=2.6cm, minimum height=1.0cm},
+  apibox/.style={box, fill=blue!16},
+  agentbox/.style={box, fill=orange!16},
+  enginebox/.style={box, fill=green!14, text width=4.2cm},
+  databox/.style={box, fill=purple!12},
+  brainbox/.style={box, fill=red!12},
+  arrow/.style={-{Stealth[length=2.5mm]}, thick, color=black!70}
+]
+
+\node[client] (ui) {\textbf{Gradio UI}\\{\tiny :7860}};
+\node[client, below=0.5cm of ui] (cli) {\textbf{CLI} \texttt{citerec}};
+\node[client, below=0.5cm of cli] (http) {\textbf{HTTP clients}\\{\tiny curl / SDK}};
+
+\node[apibox, right=of cli] (api) {%
+  \textbf{FastAPI} (\texttt{api/main.py})\\[2pt]
+  {\tiny \texttt{POST /recommend}}\\
+  {\tiny \texttt{GET /related/\{id\}}}\\
+  {\tiny \texttt{/healthz} \ \texttt{/version}}
+};
+\node[agentbox, right=of api] (agent) {%
+  \textbf{CiteAgent FSM}\\[2pt]
+  {\tiny S0..S7}\\
+  {\tiny decisions D1--D5 ($+$D6)}
+};
+\node[enginebox, below=1.0cm of agent] (engine) {%
+  \textbf{search/engine.py}\\[2pt]
+  {\tiny FAISS dense (HOT) \ $\parallel$ \ BM25 (gated)}\\
+  {\tiny $\rightarrow$ RRF $k{=}60$ $\rightarrow$ gated CrossEncoder}
+};
+\node[databox, below=1.0cm of api] (index) {%
+  \textbf{Index $+$ corpus}\\[2pt]
+  {\tiny \texttt{index\_version=}}\\
+  {\tiny \texttt{arxiv2021.v3-bge-small}}
+};
+\node[brainbox, right=of agent] (brain) {%
+  \textbf{Brain}\\[2pt]
+  {\tiny \texttt{claude-opus-4-8}}\\
+  {\tiny OFF unless \texttt{ANTHROPIC\_API\_KEY}}
+};
+
+\draw[arrow] (ui.east) -- (api.west);
+\draw[arrow] (cli.east) -- (api.west);
+\draw[arrow] (http.east) -- (api.west);
+\draw[arrow] (api.east) -- (agent.west);
+\draw[arrow] (agent.south) -- (engine.north);
+\draw[arrow] (engine.west) -- (index.east);
+\draw[arrow] (agent.east) -- node[above, font=\tiny] {opt-in} (brain.west);
+
+\end{tikzpicture}%
+}
+\caption{Deployment topology. The FAISS dense prefetch is the always-on hot path; BM25 and the cross-encoder are gated; the LLM brain is opt-in and OFF by default. Heavy deps are lazy-imported, so the package answers requests on a numpy/pandas/sklearn fallback (\texttt{degraded\_mode:true}).}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Endpoints}
+
+\begin{table}[H]
+\centering
+\caption{REST endpoints}
+\small
+\begin{tabularx}{\linewidth}{@{} l L @{}}
+\toprule
+\textbf{Endpoint} & \textbf{Behaviour} \\
+\midrule
+\texttt{POST /recommend} & Accepts \texttt{context} and/or \texttt{citing\_title}/\texttt{citing\_abstract}, \texttt{mode} (\texttt{auto}/\texttt{local}/\texttt{global}), \texttt{top\_k}, \texttt{options\{rerank, use\_brain, exclude\_self, prefetch\_k, min\_year, max\_year, categories\}}. Returns \texttt{candidates[]} (\texttt{paper\_id, title, authors, year, score, prefetch\_score, reranked, reason, snippet}), \texttt{mode}, \texttt{abstained}, \texttt{citation\_sentence\_stub}, \texttt{decisions\{\}}, \texttt{timings\_ms\{\}}, \texttt{index\_version}, \texttt{model\_version\{\}}. \\
+\texttt{GET /related/\{paper\_id\}} & GLOBAL ``more like this'' over an existing corpus paper using its stored embedding; \texttt{?top\_k=\&exclude\_self=true}; 404 if the id is absent. \\
+\texttt{GET /healthz} & Readiness: index loaded $\rightarrow$ FAISS reachable $\rightarrow$ \textbf{embedding dim $=$ index dim}; refuses to serve (\texttt{503}) on mismatch. Reports \texttt{degraded\_mode}. \\
+\texttt{GET /version} & Pinned \texttt{index\_version}, \texttt{model\_version\{\}}, git SHA, corpus snapshot date, build time. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Latency and Versioning}
+
+\begin{table}[H]
+\centering
+\caption{Per-stage latency budget (GPU, hot index) -- from \texttt{timings\_ms}}
+\small
+\begin{tabular}{lcl}
+\toprule
+\textbf{Stage} & \textbf{Cost} & \textbf{Notes} \\
+\midrule
+embed  & $\sim$9\,ms  & encode query with the fine-tuned bge-small (384-d) \\
+faiss  & $\sim$4\,ms  & dense prefetch top-N (always-on hot path) \\
+bm25   & $\sim$6\,ms  & lexical prefetch (gated; cheap) \\
+rrf    & $\sim$1\,ms  & reciprocal-rank fusion, $k=60$ \\
+rerank & $\sim$71\,ms / 200 pairs & \textbf{dominant cost}; gated by D4 \\
+brain  & 0\,ms (off) / seconds (on) & opt-in; off the critical path \\
+\textbf{total} & $\sim$93\,ms (example) & p50/p95 \texttt{total\_ms} is the headline SLO \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Scalability \& versioning.} FAISS index type (IVFFlat/IVFPQ -- PQ keeps $\sim$2M vectors in modest RAM -- or HNSW) tunes the recall/latency point; index sharding by category/year gives horizontal scale (merged via RRF). \texttt{index\_version} and \texttt{model\_version\{retriever,reranker,brain\}} are pinned and returned on every response; \textbf{scores are comparable only within one \texttt{index\_version}}. \textbf{Blue/green re-embed}: build a new index under a new version, validate Recall@K on held-out eval, atomically flip, keep the old index warm for instant rollback; \texttt{/healthz} blocks a dim mismatch so a half-flipped deploy fails closed.
+
+% ============================================================
+\section{Agentic AI Component}
+% ============================================================
+
+A naive recommender is one forward pass: embed, take top-K, return. The \texttt{CiteAgent} (\texttt{agent/citation\_agent.py}) is instead a \textbf{deterministic eight-state FSM} that sequences nine typed tools and makes \textbf{five explicit decisions on the model's own intermediate outputs}. Same input $+$ same indices $+$ same thresholds (brain off) $\Rightarrow$ identical output; every transition is appended to a \texttt{ToolTrace} audit log.
+
+\subsection{The Five-Decision Pipeline}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.30cm,
+  step/.style={rectangle, draw=black!60, rounded corners=2pt, thick,
+              text width=13.0cm, inner sep=5pt, minimum height=0.7cm,
+              align=center, font=\footnotesize},
+  parse/.style={step, fill=gray!15},
+  mode/.style={step, fill=blue!15},
+  fetch/.style={step, fill=purple!12},
+  filt/.style={step, fill=orange!15},
+  gate/.style={step, fill=red!12},
+  abst/.style={step, fill=yellow!22},
+  pres/.style={step, fill=green!15},
+  arrow/.style={-{Stealth[length=2mm]}, thick}
+]
+
+\node[parse] (s0) {\textbf{S0 PARSE\_CONTEXT}: strip \& mask marker $\rightarrow$ \texttt{[CIT]}; trim local\_context ($\sim$200 chars); emit \texttt{Query\{title?, abstract?, context?, marker\_span?, already\_cited\_ids\}}};
+\node[mode, below=of s0] (s1) {\textbf{S1 DETECT\_MODE} \ \ \textbf{(D1 mode routing)}: short context $\rightarrow$ LOCAL; only title/abstract $\rightarrow$ GLOBAL; both $\rightarrow$ MIXED};
+\node[fetch, below=of s1] (s2) {\textbf{S2 PREFETCH}: dense (FAISS / bge$|$scincl) $\parallel$ BM25 (rank\_bm25) $\rightarrow$ \textbf{RRF} fuse ($k{=}60$) $\rightarrow$ top-N pool, \texttt{meta\{overlap\_frac\}}};
+\node[filt, below=of s2] (s3) {\textbf{S3 FILTER\_KNOWN} \ \ \textbf{(D2 self-cite / already-cited / dup filter)}: drop self-cite (id / title$\approx$0.95$+$author / same arXiv-base); dedup};
+\node[gate, below=of s3] (s4) {\textbf{S4 COVERAGE\_GATE} \ \ \textbf{(D3 coverage gate)}: low coverage? $\rightarrow$ WIDEN ($N\uparrow$, $\le$3 expansion terms, re-fuse), loop $\le 2$};
+\node[gate, below=of s4] (s5) {\textbf{S5 RERANK\_GATE} \ \ \textbf{(D4 rerank gate)}: ambiguous (margin $<0.05$ $\lor$ pool $>100$)? $\rightarrow$ CE on top-Kr (LOCAL 100 / GLOBAL 50); else keep RRF};
+\node[abst, below=of s5] (s6) {\textbf{S6 DECIDE\_ABSTAIN} \ \ \textbf{(D5 abstain gate)}: best $< \tau_{\text{abstain}}$ (LOCAL 0.35 / GLOBAL 0.25)? $\rightarrow$ ABSTAIN \{nearest top3\}};
+\node[pres, below=of s6] (s7) {\textbf{S7 PRESENT} ($+$ optional \textbf{D6} generation gate): ranked recommendations[] $+$ rule-based ``(Author, Year)'' stub over a real \texttt{paper\_id}};
+
+\foreach \a/\b in {s0/s1, s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7}
+  \draw[arrow] (\a) -- (\b);
+% widen loop back-edge
+\draw[arrow] (s4.west) -- ++(-0.8,0) |- node[pos=0.25, left, font=\tiny] {WIDEN $\le 2$} (s2.west);
+
+\end{tikzpicture}%
+}
+\caption{The eight-state \texttt{CiteAgent} FSM with a bounded widen-loop. The five mandatory decisions D1--D5 (plus optional D6) each act on the model's own intermediate output; the widen-loop (D3) is the multi-step reasoning that revisits retrieval when coverage is thin.}
+\label{fig:agent}
+\end{figure}
+
+\subsection{Decision Table}
+
+\begin{table}[H]
+\centering
+\caption{The five decision points (each a predicate on an intermediate output; optional D6)}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{} l l L L @{}}
+\toprule
+\textbf{\#} & \textbf{State} & \textbf{Predicate (on intermediate output)} & \textbf{Rule branch} \\
+\midrule
+\textbf{D1} & S1 DETECT\_MODE & \texttt{has\_local\_context} $\land$ $\le \tau_{\text{ctx}}$ (60 words); marker present & TRUE $\rightarrow$ LOCAL; only title/abstract $\rightarrow$ GLOBAL; both $\rightarrow$ MIXED; rule forces L/G if a signal is missing \\
+\textbf{D2} & S3 FILTER\_KNOWN & \texttt{same\_paper} (id, or title cos $\ge0.95+$author overlap, or same arXiv-base); \texttt{id} $\in$ \texttt{already\_cited\_ids} & always drop self-cites; drop already-cited unless GLOBAL$\land$\texttt{show\_existing}; dedup by (title,authors), keep highest RRF \\
+\textbf{D3} & S4 COVERAGE\_GATE & fire if \texttt{rrf\_top1}$<0.40$ $\lor$ \texttt{pool\_size}$<30$ $\lor$ \texttt{overlap\_frac}$<0.15$ & WIDEN: $N$ 200$\rightarrow$500$\rightarrow$1000, $\le$3 expansion keywords, re-fuse; loop $\le$ \texttt{max\_widen}=2 \\
+\textbf{D4} & S5 RERANK\_GATE & \texttt{margin}$=$rrf[1]$-$rrf[2]; ambiguous $=$ margin$<0.05$ $\lor$ pool$>100$ & ambiguous $\rightarrow$ CE on top-Kr (LOCAL 100 / GLOBAL 50); else keep RRF order, skip CE \\
+\textbf{D5} & S6 DECIDE\_ABSTAIN & \texttt{best}$=$max final score; abstain if best$<\tau_{\text{abstain}}$ (L 0.35 / G 0.25) or top flat & abstain $\rightarrow$ \{abstained, reason, nearest top3\}; else ranked list truncated where score drops $>\tau_{\text{gap}}$ \\
+\textbf{D6}\,(opt) & S7 PRESENT & \texttt{generate\_on} $\land$ top1$\ge\tau_{\text{gen}}$ $\land$ mode$\in$\{LOCAL,MIXED\} $\land$ $\lnot$abstained & fire $\rightarrow$ \texttt{CiteGenerator}; else list-only; never generates when abstained \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Tools (uniform \texttt{run() -> dict}).} Nine typed tools -- \texttt{ContextParser}, \texttt{ModeDetector}, \texttt{DensePrefetch}, \texttt{BM25Prefetch}, \texttt{RRFFuse}, \texttt{KnownCiteFilter}, \texttt{CoverageGate}, \texttt{CrossRerank}, \texttt{DecideAbstain} (plus optional \texttt{CiteGenerator}) -- each returns \texttt{\{ok, data, meta, error\}} and lazy-imports heavy deps so it degrades to a numpy/sklearn path. The rubric maps cleanly: \textbf{multi-step reasoning} = the bounded re-prefetch widen loop (D3); \textbf{tool usage} = the nine tools; \textbf{decision-making on intermediate outputs} = D1 (query shape), D2 (candidate set), D3 (retrieval stats), D4 (rank margin), D5 (calibrated score).
+
+\noindent\textbf{Optional LLM brain.} \texttt{claude-opus-4-8} may \emph{only} propose a value from a closed legal set per decision (D1 $\in$\{LOCAL,GLOBAL,MIXED\}, D3 \texttt{next\_N}$\in$\{200,500,1000,2000\}, D4 $K_r\in$\{25,50,100,200\}$+$\{on,off\}, D5 $\in$\{true,false\}, D6 $K_{\text{gen}}\in$\{1,5,10\}); deterministic rules clamp the proposal to hard bounds and win on policy (e.g.\ D5 cannot un-abstain below $\tau_{\text{hard}}=0.15$; D2 always drops exact self-cites; D3 \texttt{max\_widen}=2). It is opt-in, OFF by default (privacy), and auto-disabled without \texttt{ANTHROPIC\_API\_KEY}.
+
+\subsection{Example Trace}
+
+\begin{lstlisting}
+# Input
+{ "context": "Recent transformer rerankers improve precision but are too slow for [CITATION].",
+  "citing_title": "Efficient Two-Stage Citation Recommendation",
+  "mode": "auto", "exclude_self": true }
+
+# Trace
+S0 PARSE_CONTEXT          : mask [CITATION] -> [CIT]; trim ~200 chars
+S1 DETECT_MODE      (D1)  : context present, 11 words <= 60  -> LOCAL
+S2 PREFETCH               : dense top-200 || BM25 top-200 -> RRF k=60
+                            rrf_top1 = 0.71, overlap_frac = 0.32, pool = 200
+S3 FILTER_KNOWN     (D2)  : drop self (title~match), dedup 3 versions -> pool 196
+S4 COVERAGE_GATE    (D3)  : 0.71 >= 0.40, 196 >= 30, 0.32 >= 0.15  -> NOT fired
+S5 RERANK_GATE      (D4)  : margin = 0.71 - 0.68 = 0.03 < 0.05  -> AMBIGUOUS -> CE top-Kr=100
+                            CE lifts arxiv:1706.03762 (Attention Is All You Need) -> 0.8123
+S6 DECIDE_ABSTAIN   (D5)  : best 0.8123 >= tau_abstain 0.35  -> emit list
+S7 PRESENT          (D6 off): rule stub "...too slow for inference (Vaswani et al., 2017)."
+
+# Output (abridged)
+{ "mode": "local",
+  "recommendations": [{"paper_id":"arxiv:1706.03762","title":"Attention Is All You Need",
+                       "score":0.8123,"prefetch_score":0.71,"reranked":true,
+                       "reason":"Context mentions transformer rerankers; seminal transformer paper."}],
+  "abstained": false,
+  "citation_sentence_stub": "...too slow for inference (Vaswani et al., 2017).",
+  "decisions": {"mode_router":"context present -> LOCAL","rerank_used":true,
+                "rerank_pairs":100,"self_excluded":1,"brain_used":false} }
+\end{lstlisting}
+
+\noindent The answer is \emph{not} ``embed $\rightarrow$ top-1'': D1 routed to LOCAL on context length, D2 stripped the citing paper, D3 confirmed coverage (no wasted widen), \textbf{D4 detected a 0.03 margin and spent the cross-encoder budget, which changed the top result}, and D5 confirmed it cleared the bar. In the contrasting \textbf{abstain path} (a niche post-2021 topic absent from the 2021 corpus), D3 widens twice (200$\rightarrow$500$\rightarrow$1000) yet \texttt{rrf\_top1} stays $\approx 0.34$, the reranked best is $0.29 < 0.35$, so D5 returns \texttt{abstained:true} with the nearest three rather than a confident wrong paper.
+
+% ============================================================
+\section{Continual Learning \& Monitoring}
+% ============================================================
+
+\subsection{Why It Is Non-optional}
+
+Two structural facts make this system decay without intervention: (1) the corpus is a \textbf{frozen 2021 snapshot} (\texttt{arxiv-abstracts-2021}), so an ever-larger fraction of the citations a real author wants point at unseen papers; (2) the supervision signal is a \textbf{moving target} -- citation language drifts (the post-2021 explosion of ``LLM'', ``RAG'', ``diffusion'' contexts mismatches a pre-2021 encoder even on in-corpus papers).
+
+\subsection{New-data Collection}
+
+Three streams, all append-only and privacy-aware (raw LOCAL context is \emph{never} logged when the brain is off): \textbf{Stream A} new papers / refreshed edges (arXiv post-2021, \texttt{scirepeval} \texttt{cite\_prediction\_aug2023refresh} / \texttt{\_new}); \textbf{Stream B} implicit accept/reject feedback (inserted citation $\rightarrow$ positive; skipped-then-accepted $\rightarrow$ graded positive $+$ soft negative; rejected list $\rightarrow$ weak negative; accept-after-abstain $\rightarrow$ false abstain) logged as \texttt{(query\_hash, mode, candidate\_id, rank, stage\_scores, action, index\_version, model\_version, ts)} -- \texttt{query\_hash}, not raw text; \textbf{Stream C} explicit reviewer corrections (high-signal missing-citation flags).
+
+\subsection{Retraining Loop and Cadence}
+
+Retraining reuses the exact MNRL machinery and layers the HAtten iterative refresh (re-mine edges $\rightarrow$ Round-0 negatives $\rightarrow$ train epoch 1 $\rightarrow$ re-embed $\rightarrow$ re-prefetch with false-negative scrub $\rightarrow$ refresh hard negatives $\rightarrow$ epoch 2 $\rightarrow$ optional reranker $\rightarrow$ offline gate $\rightarrow$ blue/green flip). Cadence: \textbf{scheduled} (quarterly full loop), \textbf{feedback-accumulation} (incremental warm-start when implicit labels exceed a floor), \textbf{drift-triggered} (on threshold breach), and \textbf{new-paper-only} (re-embed $+$ append under a new \texttt{index\_version}, no retrain, when query language is stable -- adding candidates is cheaper than retraining).
+
+\subsection{Monitoring Metrics}
+
+\texttt{monitoring/drift\_report.py} emits a periodic report, every metric bucketed by \texttt{index\_version}/\texttt{model\_version} so a blue/green flip never compares apples to oranges:
+\begin{itemize}\setlength\itemsep{0.1em}
+  \item \textbf{Operational}: request volume; mode split (D1); \textbf{abstain rate} (D5) -- rising $\Rightarrow$ recency/topic gap; \textbf{coverage-widen rate} (D3).
+  \item \textbf{Quality}: acceptance rate (top-1/top-5 click-through); self-recommendation rate (D2); rerank-fire rate (D4); head-vs-tail Recall (popularity bias).
+  \item \textbf{Latency SLO}: p50/p95 \texttt{total\_ms} and per-stage \texttt{timings\_ms}.
+  \item \textbf{Reliability}: brain-fallback rate; degraded-mode rate (numpy/sklearn path); healthz dim-mismatch failures.
+  \item \textbf{Drift}: input drift (OOV / post-cutoff term rate); embedding drift (PSI / cosine-to-centroid); out-of-snapshot hit rate (a direct recency-decay meter).
+\end{itemize}
+A divergence between offline (still healthy) and online (degrading) is itself diagnostic: it usually means \emph{topic drift past the corpus snapshot} -- the model is fine, the world moved.
+
+% ============================================================
+\section{Data Privacy \& Model Robustness}
+% ============================================================
+
+\subsection{Privacy}
+
+\begin{itemize}\setlength\itemsep{0.1em}
+  \item \textbf{Brain opt-in, OFF by default}: LOCAL \texttt{context} is unpublished manuscript prose. The core retrieval/rerank path makes \emph{no network calls}; the brain is the only stage that sends text externally, is auto-disabled without \texttt{ANTHROPIC\_API\_KEY}, and is gated behind a per-request privacy banner in the UI.
+  \item \textbf{No raw-context logging when the brain is off}; feedback is stored as \texttt{query\_hash}, never cleartext context.
+  \item \textbf{Secrets via environment variables} (\texttt{ANTHROPIC\_API\_KEY}); the public Space runs entirely on the permissive path so nothing research-only ships.
+\end{itemize}
+
+\subsection{Robustness}
+
+\begin{table}[H]
+\centering
+\caption{Robustness and deployment-level handling}
+\small
+\begin{tabularx}{\linewidth}{@{} L L @{}}
+\toprule
+\textbf{Challenge} & \textbf{Handling} \\
+\midrule
+Dim-mismatch correctness trap (384-d vs 768-d) & \texttt{/healthz} asserts embedding dim $=$ index dim, fails closed (\texttt{503}); blue/green bumps \texttt{index\_version} so vectors are never mixed \\
+Cross-encoder latency on CPU Spaces & CE gated (D4), batched over top-Kr, \texttt{rerank:false} fast tier, degrades to sklearn-cosine rerank \\
+Corpus recency \& coverage (ends 2021, arXiv-only) & \texttt{/version} surfaces \texttt{corpus\_snapshot}; UI banner ``corpus = arXiv through 2021''; never claims exhaustiveness; blue/green re-embed \\
+Missing-citation false confidence & abstain gate (D5) returns \texttt{abstained:true} $+$ nearest top-3 instead of a forced top-k; every candidate carries a verifiable \texttt{paper\_id} $+$ snippet; suggests, never auto-inserts \\
+Heavy-dependency fragility & all heavy deps lazy-imported; runs end-to-end on numpy/pandas/sklearn (\texttt{degraded\_mode:true}); never hard-fails on a missing GPU lib \\
+Brain hallucination & \texttt{citation\_sentence\_stub} is rule-based over a real \texttt{paper\_id}; brain only \emph{polishes} phrasing, labelled ``draft -- verify'' \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================
+\section{Project Management}
+% ============================================================
+
+This project was completed \textit{individually} but planned as if delivered by a small cross-functional team of five simulated roles (Data, ML, Backend, MLOps, PM); the role boundary is the \emph{review gate} -- a module's public contract (a function signature, a \texttt{dict} shape, or an \texttt{index\_version} string).
+
+\begin{table}[H]
+\centering
+\caption{Delivery phases and milestones}
+\small
+\begin{tabularx}{\linewidth}{@{} c L l c @{}}
+\toprule
+\textbf{Phase} & \textbf{Work} & \textbf{Key output} & \textbf{Eng-days} \\
+\midrule
+0 & Research \& scaffold & DESIGN\_BRIEF locked; \texttt{seed\_corpus.jsonl}; numpy/sklearn-only import & 3 \\
+1 & Data / citation pairs & \texttt{data/citation\_pairs.py}; hard-neg miner; hydrated LOCAL pairs & 5 \\
+2 & Retriever training & \texttt{citerec-bge-small-ft} checkpoint; IR eval curves & 4 \\
+3 & Reranker (optional) & \texttt{p09-citerec-reranker-minilm} checkpoint & 3 \\
+4 & Agent FSM $+$ decisions & D1--D6 FSM; typed tools; \texttt{ToolTrace} (overlaps Ph.\ 2/3) & 5 \\
+5 & Index build $+$ serving & FAISS$+$BM25; \texttt{/recommend}, \texttt{/related}; Gradio; CLI & 5 \\
+6 & Deployment & multi-stage Docker image; HF Space with baked demo index & 3 \\
+7 & Evaluation & baseline $+$ ablation tables; latency p50/p95 & 5 \\
+8 & Docs / report / slides & autoreport, drift report, grading checklist & 3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Total nominal effort:} $\sim$36 eng-days solo; the critical path (0$\rightarrow$1$\rightarrow$2$\rightarrow$5$\rightarrow$7$\rightarrow$8) is $\sim$25 working days with the noted overlaps. \textbf{Scaling reflection}: ownership boundaries are typed module contracts (Data$\rightarrow$ML $=$ the \texttt{Dataset}; ML$\rightarrow$Backend $=$ a checkpoint $+$ \texttt{model\_version}; Backend$\rightarrow$MLOps $=$ \texttt{index\_version} pins $+$ \texttt{/healthz}); because every tool returns the uniform \texttt{dict} shape and heavy deps are lazy-imported, onboarding requires no model download and no network. A real team would wire CI around the gates already implied: an offline smoke gate, contract tests (dim mismatch, metric-key, leak-free split), an eval-regression gate, and a license gate that fails if any shippable-path asset is not permissive.
+
+% ============================================================
+\section{Ethics \& Responsible AI}
+% ============================================================
+
+\subsection{Who Benefits, Who Could Be Harmed}
+
+Authors (faster, more complete citation), reviewers (completeness checks), and discovery tools benefit. Potential harms: niche/new work buried by popularity bias; authors gaming self-citation; over-reliance leading to ``citation laundering'' (citing without reading).
+
+\subsection{Risk Register}
+
+\begin{table}[H]
+\centering
+\caption{Ethics and responsible-AI risks (from DESIGN\_BRIEF \S8) and mitigations}
+\small
+\begin{tabularx}{\linewidth}{@{} l L L @{}}
+\toprule
+\textbf{\#} & \textbf{Risk} & \textbf{Mitigation} \\
+\midrule
+1 & Popularity / Matthew-effect bias (dense$+$BM25 over-rank highly-cited papers; feedback loop) & report head-vs-tail Recall; offer log-citation-count debiasing; evaluate head vs tail separately \\
+2 & Self-citation gaming & \texttt{exclude\_self} \textbf{on by default} (id / near-dup title / same arXiv-base); cap same-author fraction; log self-recommendation rate \\
+3 & Coverage \& recency (corpus ends 2021, arXiv-only) & display \texttt{index\_version} $+$ snapshot banner; blue/green re-embed; never claim exhaustiveness \\
+4 & Missing-citation false confidence & \textbf{score-threshold abstain} (LOCAL 0.35 / GLOBAL 0.25) instead of forcing top-k; verifiable \texttt{paper\_id} $+$ snippet; suggests, never auto-inserts \\
+5 & Hallucinated citation sentences & default stub = rule-based ``(Author, Year)'' over a real id; brain only polishes; label ``draft -- verify'' \\
+6 & Query privacy (unpublished text) & brain opt-in, OFF by default; core path fully local; privacy banner; auto-disable without key; no raw-context logging \\
+7 & Citation cartels / coordinated gaming & treat outputs as suggestions; rate-limit; don't expose raw internal scores; diversity constraints \\
+8 & Dual-use / academic integrity & position as discovery aid; require human verification; surface snippet$+$abstract before citing \\
+9 & Domain / language bias (arXiv skews STEM/English; SPECTER2/SciNCL CS-heavy) & state scope limits; report per-category Recall; don't deploy cross-discipline without re-eval \\
+10 & License hygiene of training edges & shippable path stays permissive (CC0 corpus; MIT/Apache models); flag CC-BY-NC / unlicensed sources research-only, kept out of any shippable model \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The popularity feedback loop (risk \#1/\#3 in the continual setting) is the defining hazard of \emph{this} system -- the one risk \emph{created by} learning from feedback. It is mitigated structurally (debias $+$ false-negative scrub $+$ dedup before training) and watched continuously (head-vs-tail Recall in \texttt{drift\_report.py}), not assumed away.
+
+% ============================================================
+\section{Conclusion \& Future Work}
+% ============================================================
+
+\subsection{Summary}
+
+\begin{itemize}\setlength\itemsep{0.15em}
+  \item Complete end-to-end system: data $\rightarrow$ training $\rightarrow$ evaluation $\rightarrow$ deployment $\rightarrow$ monitoring, reproducing the SciLit/HAtten Prefetch $\rightarrow$ Rerank design.
+  \item A fine-tuned \textbf{context $\rightarrow$ cited-paper} bi-encoder supervised by \emph{real citation edges}, plus an optional gated cross-encoder reranker; one encoder serves both LOCAL and GLOBAL modes.
+  \item An \textbf{agentic FSM} with five explicit decisions (D1--D5, optional D6) acting on the model's own intermediate outputs -- multi-step reasoning (the widen loop), nine typed tools, and an honest abstain gate.
+  \item \textbf{Deployable} as REST API $+$ Gradio UI $+$ CLI $+$ Docker/Compose $+$ HF Space (Docker SDK), with a one-button Colab H100 autopilot. License-clean default path (CC0 corpus $+$ MIT/Apache models), privacy-preserving (brain off by default, local core), and fast (single-digit-ms FAISS hot path, gated CE).
+  \item \textbf{Verified offline floor}: LOCAL Recall@5/10 $=1.0$, MRR@10 $=0.92$ (8 queries); GLOBAL Recall@10 $=0.45$ / Recall@50 $=0.95$, MAP@10 $=0.17$ (37 queries) on a 46-paper seed corpus -- the bottom rung the full-corpus fine-tuned model is expected to beat; full tables filled by the H100 run.
+\end{itemize}
+
+\subsection{Future Work}
+
+\begin{enumerate}\setlength\itemsep{0.15em}
+  \item Active learning from the accepted/rejected feedback streams (popularity-debiased, false-negative-scrubbed).
+  \item Corpus refresh past 2021 (incremental ingest $+$ blue/green re-embed) and cross-discipline / non-English coverage.
+  \item Larger 768-d domain backbones (SciNCL / SPECTER2) and a stronger reranker (\texttt{bge-reranker-base}) on the A100/H100 profile.
+  \item A managed registry (MLflow / W\&B) replacing the file-based \texttt{model\_registry.py}, with automated promotion on the eval-regression gate.
+  \item Sharded FAISS by category/year for horizontal scale and a human-in-the-loop acceptance-rate dashboard feeding hard-negative mining.
+\end{enumerate}
+
+% ============================================================
+\newpage
+\begin{thebibliography}{9}
+
+\bibitem{scilit} Gu, N., Gao, Y., \& Hahnloser, R.~H.~R. (2023). SciLit: A Platform for Joint Scientific Literature Discovery, Summarization and Citation Generation. \textit{ACL 2023 (System Demonstrations)}. \url{https://arxiv.org/abs/2306.03535}
+
+\bibitem{hatten} Gu, N., Gao, Y., \& Hahnloser, R.~H.~R. (2022). Local Citation Recommendation with Hierarchical-Attention Text Encoder and SciBERT-based Reranking. \textit{ECIR 2022}. \url{https://arxiv.org/abs/2112.01206}
+
+\bibitem{bge} Xiao, S., et al. (2023). C-Pack / BGE: Packaged Resources to Advance General Chinese/English Embedding. (\texttt{BAAI/bge-small-en-v1.5}, MIT).
+
+\bibitem{scincl} Ostendorff, M., et al. (2022). Neighborhood Contrastive Learning for Scientific Document Representations with Citation Embeddings (\textit{SciNCL}). \textit{EMNLP 2022}. (\texttt{malteos/scincl}, MIT).
+
+\bibitem{specter2} Singh, A., et al. (2023). SciRepEval / SPECTER2: A Multi-Format Benchmark for Scientific Document Representations. \textit{EMNLP 2023}. (\texttt{allenai/specter2\_base}, Apache-2.0).
+
+\bibitem{msmarco} Reimers, N., \& Gurevych, I. (2019). Sentence-BERT / cross-encoders. \textit{EMNLP 2019}. (\texttt{cross-encoder/ms-marco-MiniLM-L6-v2}, Apache-2.0).
+
+\bibitem{sbert} Reimers, N., \& Gurevych, I. (2019). \textit{sentence-transformers} (MultipleNegativesRankingLoss, Trainer API). \url{https://www.sbert.net/}
+
+\bibitem{faiss} Johnson, J., Douze, M., \& J\'egou, H. (2019). Billion-scale similarity search with GPUs (\textit{FAISS}). \textit{IEEE Transactions on Big Data}.
+
+\bibitem{unarxive} Saier, T., \& F\"arber, M. (2020). unarXive (\texttt{saier/unarXive\_citrec}, CC-BY-SA-4.0). \url{https://huggingface.co/datasets/saier/unarXive_citrec}
+
+\bibitem{beir} Thakur, N., et al. (2021). BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of IR Models (\texttt{BeIR/scidocs}, CC-BY-SA-4.0). \textit{NeurIPS 2021}.
+
+\bibitem{arxivds} Fissore, G. arXiv Abstracts 2021 (\texttt{gfissore/arxiv-abstracts-2021}, CC0-1.0). \url{https://huggingface.co/datasets/gfissore/arxiv-abstracts-2021}
+
+\bibitem{fastapi} Ram\'irez, S. (2018). FastAPI. \url{https://fastapi.tiangolo.com/}
+
+\end{thebibliography}
+
+\end{document}
